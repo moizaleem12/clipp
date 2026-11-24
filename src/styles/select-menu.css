@@ -1,0 +1,160 @@
+.select-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.select-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  user-select: none;
+}
+
+.select-menu-trigger:hover,
+.select-menu-trigger[aria-expanded="true"] {
+  background: var(--accent);
+}
+
+.select-menu-trigger > svg {
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+.select-menu-chevron {
+  margin-left: 2px;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  color: var(--muted-foreground);
+}
+
+.select-menu-trigger[aria-expanded="true"] .select-menu-chevron {
+  transform: rotate(180deg);
+}
+
+/* Dropdown Panel */
+.select-menu-panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  left: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: max-content;
+  min-width: 240px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-xl);
+}
+
+.select-menu-panel.align-right {
+  right: auto;
+  min-width: 145px;
+}
+
+/* Dropdown Option */
+.select-menu-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--popover-foreground);
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+  user-select: none;
+}
+
+.select-menu-option > svg {
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+.select-menu-label {
+  flex: 1;
+  white-space: nowrap;
+}
+
+/* Hover & Focus state */
+.select-menu-option:hover,
+.select-menu-option:focus-visible {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  outline: none;
+  box-shadow: none;
+}
+
+/* Selected state */
+.select-menu-option[aria-checked="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 500;
+}
+
+.select-menu-option[aria-checked="true"]:hover,
+.select-menu-option[aria-checked="true"]:focus-visible {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* Checkmark container */
+.select-menu-check {
+  margin-left: auto;
+  padding-left: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 20px;
+  color: currentColor;
+}
+
+.select-menu-check > svg {
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+@media (max-width: 480px) {
+  .select-menu-trigger {
+    font-size: 13px;
+    gap: 6px;
+    padding: 7px 10px;
+  }
+  .select-menu-panel {
+    min-width: 210px;
+  }
+  .select-menu-option {
+    min-height: 42px;
+    padding: 8px 10px;
+    gap: 10px;
+    font-size: 13.5px;
+  }
+}
+
+
+

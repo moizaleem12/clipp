@@ -1,36 +1,37 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Cliploom
 
-## Getting Started
+A prompt-first Next.js creator workspace using the supplied semantic light/dark design tokens.
 
-First, run the development server:
+## Development
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+- `npm run dev` — development server
+- `npm run build` — production build
+- `npx tsc --noEmit` — TypeScript validation
+
+## Structure
+
+```text
+app/                         Route entry points and root layout
+src/
+  components/
+    composer/                Inline content input, attachment and creation controls
+    dashboard/               Workspace view and session state
+    layout/                  Minimal theme control
+    sidebar/                 Collapsed navigation rail with expand/collapse control
+    projects/                Separate project library and project cards
+    ui/                      Shared button, icon and accessible dialog
+  lib/projects.ts            Sample projects and highlight moods
+  styles/tokens.css          Supplied semantic tokens and Tailwind mappings
+  styles/workspace.css       Component stylesheet entry point
+  styles/composer.css        Prompt composer styling
+  types/project.ts           Shared project types
+public/art/                  Local illustrative project artwork
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## User flow
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+The home screen contains only a heading and an inline prompt composer. Add a video link or select a file with the plus button. Choose AI highlights or Video generation, optionally adjust the mood/aspect ratio, and create a draft. Project names are derived automatically so no setup dialog is needed. Projects are accessed through their own navigation item. The sidebar starts collapsed on desktop and mobile and expands on demand.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Preview scope
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Navigation, search/filtering, themes, input validation, and session drafts work locally. Drafts reset on refresh. Selected files are referenced by name only and are not uploaded. Example project artwork does not represent playable videos. AI generation, extraction, permanent storage, and authentication are not connected.

@@ -1,0 +1,675 @@
+/* AI Video Studio UX - With Original Cliploom Prompt Composer */
+
+.studio-container {
+  display: flex;
+  height: calc(100vh - 76px);
+  width: 100%;
+  overflow: hidden;
+  position: relative;
+  background: var(--background);
+}
+
+/* Secondary Subsidebar (Creation Groups) */
+.studio-subsidebar {
+  width: 230px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface-raised);
+  display: flex;
+  flex-direction: column;
+  transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+  z-index: 10;
+}
+
+.studio-subsidebar.collapsed {
+  width: 0;
+  border-right: 0;
+}
+
+.subsidebar-header {
+  height: 56px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+
+.subsidebar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.brand-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.subsidebar-title h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--card-foreground);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.collapse-subsidebar-btn,
+.expand-subsidebar-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.collapse-subsidebar-btn:hover,
+.expand-subsidebar-btn:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.subsidebar-body {
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.create-group-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 36px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.create-group-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.groups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.group-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.group-item:hover {
+  background: var(--accent);
+}
+
+.group-item.active {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+
+.group-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--muted);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.group-thumb-img {
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+}
+
+.group-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Studio Viewport (Main Center Stage) */
+.studio-viewport {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Top Control Bar */
+.studio-topbar {
+  height: 56px;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+  flex-shrink: 0;
+  z-index: 10;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 100px;
+}
+
+/* View Mode Switcher [Grid / List] */
+.view-mode-switcher {
+  display: inline-flex;
+  align-items: center;
+  background: var(--muted);
+  padding: 3px;
+  border-radius: 8px;
+}
+
+.view-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.view-switch-btn.active {
+  background: var(--surface-raised);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+/* Topbar Right Tools */
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.topbar-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted-foreground);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.topbar-icon-btn:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.timeline-badge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.timeline-badge-btn .count-pill {
+  font-size: 11px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.agent-badge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.agent-badge-btn:hover {
+  background: var(--accent);
+}
+
+/* Studio Canvas / Feed */
+.studio-canvas {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 32px 180px; /* Room for floating bottom prompt bar */
+}
+
+/* Grid Layout */
+.studio-grid-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 22px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+/* Video Card in Studio */
+.studio-video-card {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-raised);
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.studio-video-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in oklch, var(--primary) 40%, var(--border));
+  box-shadow: 0 10px 28px -6px color-mix(in oklch, var(--foreground) 8%, transparent);
+}
+
+.studio-video-card.is-generating {
+  border-color: color-mix(in oklch, var(--primary) 65%, var(--border));
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 35%, transparent);
+}
+
+.video-card-screen {
+  position: relative;
+  height: 240px;
+  background: #0d1013;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Blurred background edges */
+.canvas-blur-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  filter: blur(20px) brightness(0.45);
+  transform: scale(1.2);
+}
+
+/* Centered crisp media visual */
+.canvas-main-visual {
+  position: relative;
+  width: 180px;
+  height: 240px;
+  z-index: 1;
+}
+
+.canvas-main-visual img {
+  object-fit: cover;
+}
+
+/* Play button on bottom left */
+.canvas-play-btn {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 2;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.studio-video-card:hover .canvas-play-btn {
+  transform: scale(1.1);
+  background: rgba(0, 0, 0, 0.85);
+}
+
+.canvas-spec-pill {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 550;
+  z-index: 2;
+}
+
+/* Generating Overlay */
+.canvas-generating-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  z-index: 2;
+  color: #ffffff;
+  padding: 20px;
+}
+
+.generating-spark-spin {
+  animation: spin-glow 3s linear infinite;
+  color: var(--primary);
+}
+
+@keyframes spin-glow {
+  0% { transform: rotate(0deg) scale(0.95); }
+  50% { transform: rotate(180deg) scale(1.1); }
+  100% { transform: rotate(360deg) scale(0.95); }
+}
+
+.generating-live-txt {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f3f4f6;
+}
+
+.canvas-progress-bar {
+  width: 160px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.canvas-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+
+.video-card-caption {
+  padding: 12px 16px;
+}
+
+.video-card-caption h4 {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--card-foreground);
+  margin: 0 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-card-caption p {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* List Mode */
+.studio-list-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.studio-list-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.studio-list-row:hover {
+  background: var(--accent);
+  border-color: color-mix(in oklch, var(--primary) 30%, var(--border));
+}
+
+.list-row-thumb {
+  width: 64px;
+  height: 44px;
+  border-radius: 6px;
+  position: relative;
+  overflow: hidden;
+  background: #0d1013;
+  flex-shrink: 0;
+}
+
+.list-row-thumb img {
+  object-fit: cover;
+}
+
+.list-play-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.4);
+  color: #ffffff;
+}
+
+.list-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.list-row-main h4 {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin: 0 0 2px;
+  color: var(--card-foreground);
+}
+
+.list-prompt {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.list-meta-tag {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+.status-pill {
+  font-size: 11px;
+  font-weight: 550;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.status-pill.generating {
+  background: color-mix(in oklch, var(--primary) 15%, transparent);
+  color: var(--primary);
+}
+
+/* Floating Bottom Prompt Composer Dock */
+.floating-dock-container {
+  position: absolute;
+  bottom: 22px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 40;
+  padding: 0 24px;
+}
+
+.floating-prompt-bar {
+  width: 100%;
+  max-width: 860px;
+  pointer-events: auto;
+}
+
+/* Bottom variant of PromptComposer */
+.prompt-composer.is-bottom-composer {
+  padding: 14px 18px;
+  border-radius: 18px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  box-shadow: 0 16px 44px -8px color-mix(in oklch, var(--foreground) 10%, transparent), 0 4px 14px color-mix(in oklch, var(--foreground) 5%, transparent);
+  backdrop-filter: blur(16px);
+  transition: border-color 0.15s ease;
+}
+
+.prompt-composer.is-bottom-composer:focus-within {
+  border-color: color-mix(in oklch, var(--primary) 50%, var(--border));
+}
+
+.prompt-composer.is-bottom-composer .composer-input-row textarea {
+  min-height: 52px;
+  max-height: 120px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  padding: 4px;
+}
+
+.prompt-composer.is-bottom-composer .attach-button {
+  width: 52px;
+  height: 52px;
+}
+
+.prompt-composer.is-bottom-composer .composer-toolbar {
+  margin-top: 10px;
+}
+
+@media (max-width: 900px) {
+  .studio-subsidebar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    box-shadow: var(--shadow-xl);
+  }
+  .studio-grid-layout {
+    grid-template-columns: 1fr;
+  }
+  .floating-prompt-bar {
+    max-width: 100%;
+  }
+}
+
+/* Keep fill images within their card and let flex/grid children shrink. */
+.generate-page-wrap, .studio-viewport, .studio-canvas,
+.studio-grid-layout, .studio-video-card, .studio-list-row {
+  min-width: 0;
+}
+.studio-grid-layout {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+}
+.canvas-main-visual { max-width: 100%; }
+.studio-container { height: calc(100dvh - 76px); }
+/* Normal flow keeps the composer from covering cards or clipping menus. */
+.studio-container, .studio-viewport { overflow: visible; }
+.studio-canvas { min-height: 160px; padding-bottom: 24px; }
+.floating-dock-container {
+  position: relative;
+  bottom: auto;
+  flex-shrink: 0;
+  padding: 16px 24px 24px;
+}
+@media (max-width: 1100px) {
+  .topbar-left { min-width: 0; }
+  .topbar-right { flex-wrap: wrap; }
+  .studio-topbar { height: auto; min-height: 56px; gap: 12px; padding: 12px 16px; flex-wrap: wrap; }
+}
+@media (max-width: 760px) {
+  .studio-container { height: auto; min-height: calc(100dvh - 60px); }
+  .studio-canvas { padding: 16px; }
+  .floating-dock-container { padding: 12px 16px 24px; }
+  .studio-subsidebar.open { z-index: 50; width: min(230px, 100%); }
+  .studio-list-row { flex-wrap: wrap; }
+  .list-row-meta { flex-wrap: wrap; width: 100%; }
+  .topbar-right { gap: 6px; }
+}

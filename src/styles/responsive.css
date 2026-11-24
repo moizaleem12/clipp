@@ -1,0 +1,55 @@
+@media (max-width: 1000px) {
+  .project-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .composer-toolbar { flex-wrap: wrap; }
+  .composer-submit { margin-left: auto; }
+}
+@media (max-width: 760px) {
+  .app-shell { --sidebar-width: 72px; }
+  .app-shell.nav-expanded { --sidebar-width: 218px; }
+  .nav-expanded .workspace-main { margin-left: 72px; }
+  .sidebar.is-expanded { box-shadow: var(--shadow-xl); }
+  .sidebar { padding: 18px 6px 14px; }
+  .rail-item { min-height: 66px; }
+  .rail-item span { font-size: 11px; }
+  .topbar { height: 60px; padding: 0 16px; }
+  .prompt-home { padding: 55px 22px; }
+  .composer-heading { margin-bottom: 28px; }
+  .prompt-composer { padding: 16px; border-radius: 15px; }
+  .composer-input-row { gap: 12px; }
+  .attach-button { width: 44px; height: 44px; border-radius: 9px; }
+  .composer-input-row textarea { min-height: 160px; padding-top: 0; }
+  .composer-options { gap: 7px; }
+  .composer-select { font-size: 13px; }
+  .projects-page { padding: 30px 20px; }
+  .library-toolbar { flex-wrap: wrap; }
+  .section-heading { align-items: flex-start; }
+  .section-heading p { line-height: 1.6; }
+}
+@media (max-width: 480px) {
+  .prompt-home { padding: 40px 14px; }
+  .composer-heading > p { font-size: 18px; }
+  h1 { font-size: 30px; letter-spacing: -.7px; }
+  .composer-input-row { flex-direction: column; }
+  .composer-input-row textarea { min-height: 160px; resize: none; }
+  .composer-toolbar { margin-top: 18px; gap: 20px; }
+  .composer-select { padding-inline: 8px; }
+  .composer-submit { width: 100%; }
+  .composer-note { margin-inline: 0; font-size: 12px; }
+  .project-grid { grid-template-columns: 1fr; }
+  .section-heading { flex-direction: column; }
+  .filter-tabs { flex-wrap: wrap; }
+  .search-field { width: 100%; max-width: none; }
+  .project-info h3 { font-size: 14px; }
+  .project-info p, .project-footer { font-size: 12px; }
+  .dialog { padding: 18px; }
+  .dialog h2 { font-size: 22px; }
+}
+@media (max-height: 660px) {
+  .sidebar { overflow-y: auto; }
+  .rail-toggle { margin-block: 12px; }
+  .rail-item { min-height: 54px; margin-bottom: 5px; }
+  .rail-bottom { padding-top: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+}

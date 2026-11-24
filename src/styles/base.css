@@ -1,0 +1,122 @@
+/* Layout and component styles consume the semantic theme in tokens.css. */
+:root {
+
+  --content-width: 1240px;
+  --radius-panel: calc(var(--radius) + 8px);
+  --surface-raised: color-mix(in oklch, var(--popover) 72%, var(--background));
+  --primary-soft: color-mix(in oklch, var(--primary) 9%, var(--background));
+  --art-ink: #233633;
+  --art-peach: #ead9bf;
+  --art-sand: #d0b68c;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 16px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+button {
+  cursor: pointer;
+}
+button {
+  color: inherit;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+button,
+a {
+  touch-action: manipulation;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+.app-shell {
+  min-height: 100vh;
+  background: var(--background);
+  color: var(--foreground);
+}
+.dark {
+  --surface-raised: color-mix(in oklch, var(--popover) 72%, var(--background));
+  --primary-soft: color-mix(in oklch, var(--primary) 12%, var(--background));
+  color-scheme: dark;
+}
+.button {
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  min-height: 43px;
+  padding: 11px 17px;
+  font-size: 14px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  transition:
+    background 0.18s,
+    transform 0.18s;
+}
+.button:hover {
+  transform: translateY(-1px);
+}
+.button--primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: var(--shadow-xs);
+}
+.button--primary:hover {
+  background: color-mix(in oklch, var(--primary) 90%, var(--foreground));
+}
+.button--secondary {
+  border-color: var(--border);
+  background: var(--background);
+}
+.button--ghost {
+  background: transparent;
+}
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+}
+.icon-button:hover {
+  background: var(--accent);
+}
+
+
