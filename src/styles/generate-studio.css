@@ -2,7 +2,7 @@
 
 .studio-container {
   display: flex;
-  height: calc(100vh - 76px);
+  height: 100dvh;
   width: 100%;
   overflow: hidden;
   position: relative;
@@ -649,7 +649,7 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
 }
 .canvas-main-visual { max-width: 100%; }
-.studio-container { height: calc(100dvh - 76px); }
+.studio-container { height: 100dvh; }
 /* Normal flow keeps the composer from covering cards or clipping menus. */
 .studio-container, .studio-viewport { overflow: visible; }
 .studio-canvas { min-height: 160px; padding-bottom: 24px; }
@@ -665,7 +665,7 @@
   .studio-topbar { height: auto; min-height: 56px; gap: 12px; padding: 12px 16px; flex-wrap: wrap; }
 }
 @media (max-width: 760px) {
-  .studio-container { height: auto; min-height: calc(100dvh - 60px); }
+  .studio-container { height: auto; min-height: 100dvh; }
   .studio-canvas { padding: 16px; }
   .floating-dock-container { padding: 12px 16px 24px; }
   .studio-subsidebar.open { z-index: 50; width: min(230px, 100%); }
@@ -673,3 +673,4 @@
   .list-row-meta { flex-wrap: wrap; width: 100%; }
   .topbar-right { gap: 6px; }
 }
+

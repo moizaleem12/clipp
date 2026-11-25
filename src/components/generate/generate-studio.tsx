@@ -1,13 +1,17 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Image from "next/image";
 import { Icon } from "@/src/components/ui/icon";
 import { PromptComposer } from "@/src/components/composer/prompt-composer";
+import { StudioVideoCard, type PreviewOrigin } from "./studio-video-card";
 import type { CreationMode, Project } from "@/src/types/project";
 
 type Props = {
   projects: Project[];
-  onOpen: (project: Project) => void;
+  onOpen: (project: Project, origin?: PreviewOrigin) => void;
+  onReuse: (project: Project) => void;
+  onImport: (file: File) => void;
+  promptRequest: { text: string; key: number };
   onGenerate: (project: Project) => void;
   mode: CreationMode;
   onModeChange: (mode: CreationMode) => void;
@@ -16,10 +20,15 @@ type Props = {
 export function GenerateStudio({
   projects,
   onOpen,
+  onReuse,
+  onImport,
+  promptRequest,
   onGenerate,
   mode,
   onModeChange,
 }: Props) {
+  const importInput = useRef<HTMLInputElement>(null);
+  const [importError, setImportError] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeGroup, setActiveGroup] = useState("Default creation");
@@ -133,7 +142,8 @@ export function GenerateStudio({
             <button type="button" className="topbar-icon-btn" title="Search">
               <Icon name="search" size={16} />
             </button>
-            <button type="button" className="topbar-icon-btn" title="Upload">
+            <input ref={importInput} type="file" hidden accept="video/mp4,video/webm,video/quicktime" onChange={event => { const file = event.target.files?.[0]; if (file) { if (file.type.startsWith("video/")) { onImport(file); setImportError(""); } else setImportError("Choose a video file."); } event.target.value = ""; }} />
+            <button type="button" className="topbar-icon-btn" title="Import video" aria-label="Import video" onClick={() => importInput.current?.click()}>
               <Icon name="upload" size={16} />
             </button>
             <button type="button" className="topbar-icon-btn" title="Settings">
@@ -152,62 +162,10 @@ export function GenerateStudio({
 
         {/* Video Canvas Gallery */}
         <div className="studio-canvas">
+          {importError && <p role="alert">{importError}</p>}
           {viewMode === "grid" ? (
             <div className="studio-grid-layout">
-              {generateProjects.map(project => {
-                const isGenerating = project.status === "Generating";
-                const progress = project.progress ?? 45;
-
-                return (
-                  <div
-                    key={project.id}
-                    className={`studio-video-card ${isGenerating ? "is-generating" : ""}`}
-                    onClick={() => onOpen(project)}
-                  >
-                    <div className="video-card-screen">
-                      {/* Blurred cinematic backdrop for full frame letterbox */}
-                      <div
-                        className="canvas-blur-bg"
-                        style={{ backgroundImage: `url(/art/${project.artwork}.svg)` }}
-                      />
-                      {/* Main centered video visual */}
-                      <div className="canvas-main-visual">
-                        <Image
-                          src={`/art/${project.artwork}.svg`}
-                          alt={project.title}
-                          fill
-                          sizes="(max-width: 900px) 100vw, 420px"
-                        />
-                      </div>
-
-                      {isGenerating ? (
-                        <div className="canvas-generating-overlay">
-                          <Icon name="sparkle" size={26} className="generating-spark-spin" />
-                          <span className="generating-live-txt">Generating… {progress}%</span>
-                          <div className="canvas-progress-bar">
-                            <div className="canvas-progress-fill" style={{ width: `${progress}%` }} />
-                          </div>
-                        </div>
-                      ) : (
-                        <button type="button" className="canvas-play-btn" aria-label="Play video">
-                          <Icon name="play" size={18} />
-                        </button>
-                      )}
-
-                      <span className="canvas-spec-pill">
-                        {project.duration !== "Draft" && project.duration !== "Generating…"
-                          ? project.duration
-                          : project.detail.split("·")[0] || "5s"}
-                      </span>
-                    </div>
-
-                    <div className="video-card-caption">
-                      <h4>{project.title}</h4>
-                      <p>{project.prompt || project.detail}</p>
-                    </div>
-                  </div>
-                );
-              })}
+              {generateProjects.map(project => <StudioVideoCard key={project.id} project={project} onOpen={onOpen} onReuse={onReuse} />)}
             </div>
           ) : (
             /* List Mode */
@@ -216,6 +174,8 @@ export function GenerateStudio({
                 <div
                   key={project.id}
                   className="studio-list-row"
+                  role="button" tabIndex={0} aria-label={`Open ${project.title}`}
+                  onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(project); } }}
                   onClick={() => onOpen(project)}
                 >
                   <div className="list-row-thumb">
@@ -251,6 +211,8 @@ export function GenerateStudio({
         <div className="floating-dock-container">
           <div className="floating-prompt-bar">
             <PromptComposer
+              key={promptRequest.key}
+              initialPrompt={promptRequest.text}
               mode={mode}
               onModeChange={onModeChange}
               onSave={onGenerate}
@@ -263,4 +225,5 @@ export function GenerateStudio({
     </div>
   );
 }
+
 

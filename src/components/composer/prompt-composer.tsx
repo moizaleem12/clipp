@@ -87,7 +87,7 @@ export function PromptComposer({
             onModeChange(next.type.startsWith("image/") ? "generate" : "highlights");
             setError("");
           }} />
-          <textarea aria-label="Your content" aria-describedby={error ? "composer-error" : (variant === "bottom" ? undefined : "composer-note")} aria-invalid={!!error} value={content} maxLength={4000} onChange={event => { setContent(event.target.value); setError(""); }} placeholder={highlights ? "Paste a video link or add a video. Tell us which moments you’re looking for…" : "Describe your video, or add an image to bring it to life…"} rows={variant === "bottom" ? 2 : undefined} />
+          <textarea autoFocus={Boolean(initialPrompt)} aria-label="Your content" aria-describedby={error ? "composer-error" : (variant === "bottom" ? undefined : "composer-note")} aria-invalid={!!error} value={content} maxLength={4000} onChange={event => { setContent(event.target.value); setError(""); }} placeholder={highlights ? "Paste a video link or add a video. Tell us which moments you’re looking for…" : "Describe your video, or add an image to bring it to life…"} rows={variant === "bottom" ? 2 : undefined} />
         </div>
         <div className="composer-toolbar">
           <div className="composer-options">
@@ -107,4 +107,5 @@ export function PromptComposer({
     </div>
   );
 }
+
 
