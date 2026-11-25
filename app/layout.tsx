@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "@/src/styles/generate-studio.css";
+import "@/src/styles/video-preview.css";
 export const metadata: Metadata = {
   title: "Cliploom — Your creative workspace",
   description:
@@ -17,4 +18,6 @@ export default function RootLayout({
     </html>
   );
 }
+
+
 

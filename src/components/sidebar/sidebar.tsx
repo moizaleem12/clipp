@@ -15,9 +15,11 @@ type Props = {
   onToggle: () => void;
   onNavigate: (view: WorkspaceView) => void;
   onHelp: () => void;
+  dark: boolean;
+  onToggleTheme: () => void;
 };
 
-export function Sidebar({ view, expanded, onToggle, onNavigate, onHelp }: Props) {
+export function Sidebar({ view, expanded, onToggle, onNavigate, onHelp, dark, onToggleTheme }: Props) {
   return (
     <aside className={`sidebar ${expanded ? "is-expanded" : ""}`} aria-label="Main navigation">
       <button className="rail-brand" onClick={() => onNavigate("home")} aria-label="Cliploom home">
@@ -35,9 +37,11 @@ export function Sidebar({ view, expanded, onToggle, onNavigate, onHelp }: Props)
         ))}
       </nav>
       <div className="rail-bottom">
+        <button className="rail-item" onClick={onToggleTheme} aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} title={dark ? "Switch to light theme" : "Switch to dark theme"}><Icon name={dark ? "sun" : "moon"} size={21} /><span>{dark ? "Light" : "Dark"}</span></button>
         <button className="rail-item" onClick={onHelp} title="Help"><Icon name="help" size={21} /><span>Help</span></button>
         <div className="rail-account"><span className="profile-avatar" aria-label="Creator workspace">CL</span>{expanded && <span>Your workspace</span>}</div>
       </div>
     </aside>
   );
 }
+

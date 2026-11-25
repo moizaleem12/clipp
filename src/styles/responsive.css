@@ -11,7 +11,6 @@
   .sidebar { padding: 18px 6px 14px; }
   .rail-item { min-height: 66px; }
   .rail-item span { font-size: 11px; }
-  .topbar { height: 60px; padding: 0 16px; }
   .prompt-home { padding: 55px 22px; }
   .composer-heading { margin-bottom: 28px; }
   .prompt-composer { padding: 16px; border-radius: 15px; }
@@ -53,3 +52,4 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+

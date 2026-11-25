@@ -14,4 +14,7 @@ export type Project = {
   source?: string;
   prompt?: string;
   createdAt?: string;
+  videoUrl?: string;
+  posterUrl?: string;
 };
+

@@ -1,7 +1,6 @@
 .app-shell { --sidebar-width: 88px; }
 .app-shell.nav-expanded { --sidebar-width: 228px; }
 .workspace-main { margin-left: var(--sidebar-width); transition: margin-left .2s ease; }
-.topbar { height: 76px; padding: 0 32px; display: flex; align-items: center; justify-content: flex-end; }
 .prompt-home { padding: clamp(65px, 12vh, 140px) 40px 80px; }
 .creation-stage { max-width: 960px; margin: auto; }
 .composer-heading { text-align: center; margin-bottom: 42px; }
@@ -9,4 +8,5 @@
 .composer-heading > p span { color: var(--primary); }
 h1 { font-family: var(--font-serif); font-weight: 400; font-size: clamp(32px, 3.4vw, 46px); line-height: 1.2; letter-spacing: -1.3px; color: var(--card-foreground); }
 .projects-page { max-width: var(--content-width); margin: auto; padding: 50px 42px; }
-.generate-page-wrap { padding: 0; height: calc(100vh - 76px); overflow: hidden; }
+.generate-page-wrap { padding: 0; min-height: 100dvh; overflow: visible; }
+

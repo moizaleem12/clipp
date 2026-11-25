@@ -35,3 +35,9 @@ The home screen contains only a heading and an inline prompt composer. Add a vid
 ## Preview scope
 
 Navigation, search/filtering, themes, input validation, and session drafts work locally. Drafts reset on refresh. Selected files are referenced by name only and are not uploaded. Example project artwork does not represent playable videos. AI generation, extraction, permanent storage, and authentication are not connected.
+
+## Video preview interactions
+
+`src/components/media/video-preview.tsx` handles real video playback, poster fallbacks, muted looping previews, reduced-motion preferences, and playback cleanup. `src/components/generate/studio-video-card.tsx` reveals the prompt strip on hover/focus and opens the viewer. `src/components/media/video-detail-dialog.tsx` provides an animated, accessible expanded player with prompt copy/reuse and video download.
+
+Use **Import video** in the studio toolbar to test this flow with a local video. Imported videos use session-only object URLs and are not uploaded. The `Project.videoUrl` and `Project.posterUrl` fields are integration points for future generated media. Artwork-only projects explicitly display a no-video-yet state.

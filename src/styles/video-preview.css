@@ -1,0 +1,47 @@
+.media-preview { position: relative; width: 100%; height: 240px; overflow: hidden; background: #101413; isolation: isolate; }
+.media-backdrop { position: absolute; inset: -20px; background-size: cover; background-position: center; filter: blur(20px) brightness(.4); z-index: -1; }
+.media-preview > video, .media-preview > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.media-placeholder { position: absolute; bottom: 12px; left: 12px; right: 12px; color: white; font-size: 11px; text-align: center; text-shadow: 0 1px 5px #000; }
+.media-play-hint { position: absolute; bottom: 16px; left: 14px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; color: white; background: #0008; transition: opacity .2s; }
+.media-progress { position: absolute; bottom: 6px; left: 10px; right: 10px; height: 3px; background: #ffffff40; opacity: 0; transition: opacity .2s; }
+.media-progress span { display: block; width: 100%; height: 100%; background: white; transform-origin: left; }
+.interactive-video-card { align-self: start; }
+.video-card-open { display: block; position: relative; padding: 0; width: 100%; border: 0; background: none; cursor: pointer; }
+.video-card-open:focus-visible { outline-offset: -4px; }
+.card-duration { position: absolute; bottom: 15px; right: 12px; background: #0009; color: white; font-size: 11px; padding: 3px 6px; border-radius: 4px; }
+.card-demo-status { position: absolute; inset: 0; display: grid; place-items: center; color: white; background: #0008; }
+.card-prompt-reveal { display: flex; align-items: center; gap: 8px; max-height: 0; opacity: 0; overflow: hidden; padding: 0 12px; background: var(--accent); transition: max-height .25s ease, padding .25s ease, opacity .2s; }
+.card-prompt-reveal p { min-width: 0; flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; }
+.interactive-video-card.is-active .card-prompt-reveal, .interactive-video-card:focus-within .card-prompt-reveal { max-height: 58px; opacity: 1; padding-block: 6px; }
+.interactive-video-card.is-active .media-progress { opacity: 1; }
+.interactive-video-card.is-active .media-play-hint { opacity: 0; }
+.video-detail-dialog { width: min(1240px, calc(100vw - 48px)); max-width: none; padding: 0; border: 1px solid var(--border); border-radius: 20px; background: var(--popover); color: var(--foreground); overflow: hidden; box-shadow: var(--shadow-xl); }
+.video-detail-dialog::backdrop { background: #0c1111cc; backdrop-filter: blur(8px); }
+.video-detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; height: min(740px, calc(100dvh - 80px)); }
+.video-detail-stage { min-width: 0; min-height: 0; background: #101413; }
+.video-detail-stage .media-preview { height: 100%; }
+.video-detail-panel { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 20px 24px 26px; border-left: 1px solid var(--border); }
+.video-detail-panel header { display: flex; justify-content: space-between; align-items: center; margin: -4px -8px 22px 0; }
+.video-detail-eyebrow { color: var(--muted-foreground); font-size: 11px; letter-spacing: 1.5px; }
+.video-detail-panel h2 { font-family: var(--font-serif); font-size: 25px; font-weight: 400; line-height: 1.3; overflow-wrap: anywhere; }
+.video-detail-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 30px; }
+.video-detail-tags span { font-size: 12px; border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; }
+.video-prompt-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.video-prompt-heading h3, .video-source h3 { font-size: 14px; font-weight: 600; }
+.video-full-prompt { font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.video-source { margin-top: 25px; }
+.video-source p { margin-top: 8px; font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.copy-status { font-size: 12px; color: var(--primary); min-height: 24px; margin-top: 10px; }
+.video-detail-actions { display: grid; gap: 9px; margin-top: auto; padding-top: 24px; }
+.video-detail-note { margin-top: 16px; font-size: 12px; color: var(--muted-foreground); line-height: 1.7; }
+@media (hover: none) { .card-prompt-reveal { max-height: 58px; opacity: 1; padding-block: 6px; } }
+@media (max-width: 760px) {
+  .video-detail-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; border-radius: 14px; }
+  .video-detail-layout { grid-template-columns: 1fr; height: auto; }
+  .video-detail-stage { height: min(48dvh, 360px); }
+  .video-detail-panel { overflow: visible; padding: 16px 20px 22px; border-left: 0; }
+  .video-detail-panel header { margin-bottom: 12px; }
+  .video-detail-tags { margin-block: 12px 20px; }
+}
+
+.video-detail-dialog { margin: auto; }

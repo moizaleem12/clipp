@@ -1,10 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sidebar } from "@/src/components/sidebar/sidebar";
-import { Topbar } from "@/src/components/layout/topbar";
+
 import { PromptComposer } from "@/src/components/composer/prompt-composer";
 import { ProjectLibrary } from "@/src/components/projects/project-library";
 import { GenerateStudio } from "@/src/components/generate/generate-studio";
+import { VideoDetailDialog } from "@/src/components/media/video-detail-dialog";
+import type { PreviewOrigin } from "@/src/components/generate/studio-video-card";
 import { Dialog } from "@/src/components/ui/dialog";
 import { Icon } from "@/src/components/ui/icon";
 import { exampleProjects } from "@/src/lib/projects";
@@ -19,6 +21,35 @@ export function Workspace() {
   const [selected, setSelected] = useState<Project | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const [previewOrigin, setPreviewOrigin] = useState<PreviewOrigin>();
+  const [promptRequest, setPromptRequest] = useState({ text: "", key: 0 });
+  const importedUrls = useRef<string[]>([]);
+
+  useEffect(() => () => { importedUrls.current.forEach(url => URL.revokeObjectURL(url)); }, []);
+
+  function openProject(project: Project, origin?: PreviewOrigin) {
+    setPreviewOrigin(origin);
+    setSelected(project);
+  }
+
+  function reusePrompt(project: Project) {
+    setSelected(null);
+    setMode(project.kind);
+    setView("generate");
+    setPromptRequest(current => ({ text: project.prompt || "", key: current.key + 1 }));
+    setNotice("Prompt loaded. Adjust it in the composer.");
+  }
+
+  function importVideo(file: File) {
+    const videoUrl = URL.createObjectURL(file);
+    importedUrls.current.push(videoUrl);
+    setProjects(current => [{
+      id: crypto.randomUUID(), title: file.name.replace(/\.[^.]+$/, ""), kind: "generate",
+      status: "Completed", artwork: "mountains", duration: "Local video", detail: "Imported video",
+      source: file.name, videoUrl, createdAt: "Just now",
+    }, ...current]);
+    setNotice("Video imported locally. Hover to preview or click to expand.");
+  }
 
   useEffect(() => {
     const hasGenerating = projects.some(p => p.status === "Generating");
@@ -75,20 +106,23 @@ export function Workspace() {
   return (
     <div className={`app-shell ${dark ? "dark" : ""} ${expanded ? "nav-expanded" : ""}`}>
       <a className="skip-link" href="#main">Skip to content</a>
-      <Sidebar view={view} expanded={expanded} onToggle={() => setExpanded(!expanded)} onNavigate={navigate} onHelp={() => setHelpOpen(true)} />
+      <Sidebar view={view} expanded={expanded} onToggle={() => setExpanded(!expanded)} onNavigate={navigate} onHelp={() => setHelpOpen(true)} dark={dark} onToggleTheme={() => setDark(current => !current)} />
       <div className="workspace-main">
-        <Topbar dark={dark} onToggleTheme={() => setDark(!dark)} />
+
         <main id="main" className={view === "generate" ? "generate-page-wrap" : (view === "projects" ? "projects-page" : "prompt-home")}>
           {view === "generate" ? (
             <GenerateStudio
               projects={projects}
-              onOpen={setSelected}
+              onOpen={openProject}
               onGenerate={handleStudioGenerate}
+              onImport={importVideo}
+              onReuse={reusePrompt}
+              promptRequest={promptRequest}
               mode={mode}
               onModeChange={setMode}
             />
           ) : view === "projects" ? (
-            <ProjectLibrary projects={projects} view="projects" onOpen={setSelected} onViewAll={() => setView("projects")} />
+            <ProjectLibrary projects={projects} view="projects" onOpen={openProject} onViewAll={() => setView("projects")} />
           ) : (
             <section className="creation-stage" aria-labelledby="home-title">
               <div className="composer-heading"><p>cliploom<span>.</span></p><h1 id="home-title">What will you create?</h1></div>
@@ -97,24 +131,7 @@ export function Workspace() {
           )}
         </main>
       </div>
-      {selected && (
-        <Dialog title={selected.title} onClose={() => setSelected(null)}>
-          <div className="project-detail-art" style={{ backgroundImage: `url(/art/${selected.artwork}.svg)` }} />
-          <div className="detail-body">
-            <span className={`status-badge ${selected.status.toLowerCase()}`}>{selected.status}</span>
-            <p>{selected.detail}</p>
-            {selected.source && <p className="source-text"><strong>Source:</strong> {selected.source}</p>}
-            {selected.prompt && <blockquote>{selected.prompt}</blockquote>}
-            <p className="form-note">
-              {selected.status === "Generating"
-                ? `Currently rendering: ${selected.progress ?? 0}% completed.`
-                : selected.status === "Example"
-                ? "An illustrative sample project. No generated video is attached."
-                : "Saved for this session. AI processing and uploads are preview-mode."}
-            </p>
-          </div>
-        </Dialog>
-      )}
+      {selected && <VideoDetailDialog project={selected} origin={previewOrigin} onClose={() => setSelected(null)} onReuse={reusePrompt} />}
       {helpOpen && (
         <Dialog title="From idea to video" onClose={() => setHelpOpen(false)}>
           <div className="help-content">
@@ -129,3 +146,5 @@ export function Workspace() {
     </div>
   );
 }
+
+
