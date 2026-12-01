@@ -45,12 +45,35 @@ export function VideoDetailDialog({ project, origin, onClose, onReuse }: Props) 
     catch { setCopyStatus("Copy unavailable. Select the prompt text to copy it."); }
   }
 
+  const eyebrowLabel = project.videoUrl
+    ? "SOURCE VIDEO"
+    : project.status === "Preparing"
+      ? "INGESTING VIDEO"
+      : project.status === "Failed"
+        ? "INGESTION FAILED"
+        : "PROJECT PREVIEW";
+
+  let statusNote: string | null = null;
+  if (project.kind === "highlights") {
+    if (project.videoUrl) {
+      statusNote =
+        "Original source video is ready for playback. AI highlight detection and clip cutting are not implemented yet.";
+    } else if (project.status === "Preparing") {
+      statusNote = `Ingesting original video: ${project.jobStage || "Processing"} (${project.progress ?? 0}%).`;
+    } else if (project.status === "Failed") {
+      statusNote = project.errorMessage || "Could not ingest this video URL.";
+    }
+  } else if (!project.videoUrl) {
+    statusNote =
+      "This project has preview artwork only. AI video generation is not connected yet.";
+  }
+
   return (
     <dialog ref={dialog} className="video-detail-dialog" aria-labelledby="video-detail-title" onCancel={event => { event.preventDefault(); void close(); }} onClick={event => { if (event.target === event.currentTarget) void close(); }}>
       <div className="video-detail-layout">
         <section className="video-detail-stage" aria-label="Video player"><VideoPreview project={project} expanded /></section>
         <aside className="video-detail-panel">
-          <header><span className="video-detail-eyebrow">{project.videoUrl ? "VIDEO" : "PROJECT PREVIEW"}</span><button className="icon-button" aria-label="Close video" onClick={() => void close()}><Icon name="close" /></button></header>
+          <header><span className="video-detail-eyebrow">{eyebrowLabel}</span><button className="icon-button" aria-label="Close video" onClick={() => void close()}><Icon name="close" /></button></header>
           <h2 id="video-detail-title">{project.title}</h2>
           <div className="video-detail-tags"><span>{project.detail}</span>{project.videoUrl && <span>{project.duration}</span>}</div>
           <div className="video-prompt-heading"><h3>Prompt</h3><button className="text-button" onClick={copyPrompt} disabled={!project.prompt}>Copy</button></div>
@@ -59,9 +82,9 @@ export function VideoDetailDialog({ project, origin, onClose, onReuse }: Props) 
           <p className="copy-status" role="status">{copyStatus}</p>
           <div className="video-detail-actions">
             <Button disabled={!project.prompt} onClick={() => onReuse(project)}><Icon name="refresh" size={17} /> Reuse prompt</Button>
-            {project.videoUrl && <a className="button button--secondary" href={project.videoUrl} download={project.source || `${project.title}.mp4`}>Download video</a>}
+            {project.videoUrl && <a className="button button--secondary" href={project.videoUrl} download={`${project.title}.mp4`}>Download source video</a>}
           </div>
-          {!project.videoUrl && <p className="video-detail-note">This project has preview artwork only. Import a video to try playback; AI generation is not connected yet.</p>}
+          {statusNote && <p className="video-detail-note">{statusNote}</p>}
         </aside>
       </div>
     </dialog>

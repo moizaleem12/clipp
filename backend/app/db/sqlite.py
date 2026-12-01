@@ -1,0 +1,584 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+import threading
+from uuid import uuid4
+
+from app.core.storage import LocalMediaStorage
+from app.schemas.project import (
+    AspectRatio,
+    ContentStyle,
+    JobStatus,
+    MediaMetadata,
+    ProjectCreateRequest,
+    ProjectKind,
+    ProjectResponse,
+    ProjectStatus,
+)
+
+
+class DuplicateJobError(Exception):
+    """Raised when an active ingestion job already exists for a project or URL."""
+
+
+@dataclass(slots=True)
+class IngestionJobRecord:
+    """Internal representation of a queued or running ingestion job."""
+
+    id: str
+    project_id: str
+    normalized_url: str
+    status: JobStatus
+    stage: str
+    progress: int
+    attempts: int
+    max_attempts: int
+    error_code: str | None
+    error_message: str | None
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class SQLiteProjectStore:
+    """Thread-safe SQLite store for projects and persistent ingestion jobs."""
+
+    ACTIVE_JOB_STATUSES = (
+        JobStatus.QUEUED.value,
+        JobStatus.VALIDATING.value,
+        JobStatus.DOWNLOADING.value,
+        JobStatus.PROBING.value,
+        JobStatus.PREPARING.value,
+    )
+
+    def __init__(self, db_path: Path, api_v1_prefix: str = "/api/v1") -> None:
+        self.db_path = db_path.resolve()
+        self.api_v1_prefix = api_v1_prefix.rstrip("/")
+        self._lock = threading.Lock()
+
+    def _connect(self) -> sqlite3.Connection:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(
+            self.db_path,
+            timeout=15.0,
+            check_same_thread=False,
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        return conn
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def init_schema(self) -> None:
+        """Create tables and indexes if they do not exist."""
+        with self._lock, self._connection() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    source_url TEXT,
+                    normalized_source_url TEXT,
+                    rights_confirmed INTEGER NOT NULL DEFAULT 0,
+                    clip_count INTEGER NOT NULL,
+                    clip_duration_seconds INTEGER NOT NULL,
+                    aspect_ratio TEXT NOT NULL,
+                    content_style TEXT NOT NULL,
+                    prompt TEXT,
+                    status TEXT NOT NULL,
+                    media_metadata_json TEXT,
+                    poster_ready INTEGER NOT NULL DEFAULT 0,
+                    source_ready INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ingestion_jobs (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+                    normalized_url TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    progress INTEGER NOT NULL DEFAULT 0,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 2,
+                    error_code TEXT,
+                    error_message TEXT,
+                    created_at TEXT NOT NULL,
+                    started_at TEXT,
+                    finished_at TEXT,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_active_ingestion_url
+                ON ingestion_jobs(normalized_url)
+                WHERE status IN ('queued', 'validating', 'downloading', 'probing', 'preparing');
+                """
+            )
+
+    def create_project(
+        self,
+        payload: ProjectCreateRequest,
+        *,
+        normalized_url: str | None = None,
+        enqueue_ingestion: bool = False,
+    ) -> ProjectResponse:
+        """Persist a new project and optionally enqueue a Phase 1 ingestion job."""
+        project_id = str(uuid4())
+        now = _utc_now_iso()
+        initial_status = (
+            ProjectStatus.PENDING.value if enqueue_ingestion else ProjectStatus.DRAFT.value
+        )
+
+        with self._lock, self._connection() as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                conn.execute(
+                    """
+                    INSERT INTO projects (
+                        id, title, kind, source_url, normalized_source_url,
+                        rights_confirmed, clip_count, clip_duration_seconds,
+                        aspect_ratio, content_style, prompt, status,
+                        media_metadata_json, poster_ready, source_ready,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?)
+                    """,
+                    (
+                        project_id,
+                        payload.title,
+                        payload.kind.value,
+                        str(payload.source_url) if payload.source_url else None,
+                        normalized_url,
+                        1 if payload.rights_confirmed else 0,
+                        payload.clip_count,
+                        payload.clip_duration_seconds,
+                        payload.aspect_ratio.value,
+                        payload.content_style.value,
+                        payload.prompt,
+                        initial_status,
+                        now,
+                        now,
+                    ),
+                )
+
+                if enqueue_ingestion:
+                    if not normalized_url:
+                        raise ValueError("normalized_url is required when enqueueing ingestion.")
+                    conn.execute(
+                        """
+                        INSERT INTO ingestion_jobs (
+                            id, project_id, normalized_url, status, stage, progress,
+                            attempts, max_attempts, error_code, error_message,
+                            created_at, started_at, finished_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, 0, 0, 2, NULL, NULL, ?, NULL, NULL, ?)
+                        """,
+                        (
+                            str(uuid4()),
+                            project_id,
+                            normalized_url,
+                            JobStatus.QUEUED.value,
+                            "Queued for validation",
+                            now,
+                            now,
+                        ),
+                    )
+                conn.commit()
+            except sqlite3.IntegrityError as exc:
+                conn.rollback()
+                if "uq_active_ingestion_url" in str(exc) or "UNIQUE constraint failed" in str(exc):
+                    raise DuplicateJobError(
+                        "An active ingestion job for this video URL is already queued or running."
+                    ) from exc
+                raise
+
+        project = self.get_project(project_id)
+        assert project is not None
+        return project
+
+    def list_projects(self) -> list[ProjectResponse]:
+        """Return all projects ordered newest-first with current job state."""
+        with self._lock, self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.*, j.status AS job_status, j.stage AS job_stage,
+                       j.progress AS job_progress, j.error_code AS job_error_code,
+                       j.error_message AS job_error_message
+                FROM projects p
+                LEFT JOIN ingestion_jobs j ON j.project_id = p.id
+                ORDER BY p.created_at DESC
+                """
+            ).fetchall()
+        return [self._row_to_project(row) for row in rows]
+
+    def get_project(self, project_id: str) -> ProjectResponse | None:
+        """Return a single project by ID, or None if not found."""
+        with self._lock, self._connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, j.status AS job_status, j.stage AS job_stage,
+                       j.progress AS job_progress, j.error_code AS job_error_code,
+                       j.error_message AS job_error_message
+                FROM projects p
+                LEFT JOIN ingestion_jobs j ON j.project_id = p.id
+                WHERE p.id = ?
+                """,
+                (project_id,),
+            ).fetchone()
+        return self._row_to_project(row) if row is not None else None
+
+    def claim_next_queued_job(self) -> IngestionJobRecord | None:
+        """Atomically claim the oldest queued job for processing."""
+        now = _utc_now_iso()
+        with self._lock, self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute(
+                """
+                SELECT * FROM ingestion_jobs
+                WHERE status = ?
+                ORDER BY created_at ASC
+                LIMIT 1
+                """,
+                (JobStatus.QUEUED.value,),
+            ).fetchone()
+            if row is None:
+                conn.rollback()
+                return None
+
+            updated = conn.execute(
+                """
+                UPDATE ingestion_jobs
+                SET status = ?, stage = ?, progress = 5,
+                    attempts = attempts + 1,
+                    started_at = COALESCE(started_at, ?),
+                    updated_at = ?
+                WHERE id = ? AND status = ?
+                """,
+                (
+                    JobStatus.VALIDATING.value,
+                    "Validating permitted video URL",
+                    now,
+                    now,
+                    row["id"],
+                    JobStatus.QUEUED.value,
+                ),
+            )
+            if updated.rowcount != 1:
+                conn.rollback()
+                return None
+
+            conn.execute(
+                "UPDATE projects SET status = ?, updated_at = ? WHERE id = ?",
+                (ProjectStatus.PROCESSING.value, now, row["project_id"]),
+            )
+            conn.commit()
+
+            claimed = conn.execute(
+                "SELECT * FROM ingestion_jobs WHERE id = ?",
+                (row["id"],),
+            ).fetchone()
+
+        assert claimed is not None
+        return self._row_to_job(claimed)
+
+    def update_job_progress(
+        self,
+        job_id: str,
+        *,
+        status: JobStatus,
+        stage: str,
+        progress: int,
+    ) -> None:
+        """Update job status, stage label, and bounded progress percentage."""
+        clamped = max(0, min(100, int(progress)))
+        now = _utc_now_iso()
+        with self._lock, self._connection() as conn:
+            conn.execute(
+                """
+                UPDATE ingestion_jobs
+                SET status = ?, stage = ?, progress = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (status.value, stage, clamped, now, job_id),
+            )
+            conn.commit()
+
+    def mark_job_ready(
+        self,
+        job_id: str,
+        project_id: str,
+        metadata: MediaMetadata,
+        *,
+        poster_ready: bool,
+        source_ready: bool,
+    ) -> None:
+        """Mark an ingestion job and project ready with probed FFprobe metadata."""
+        now = _utc_now_iso()
+        metadata_json = metadata.model_dump_json()
+        with self._lock, self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                UPDATE ingestion_jobs
+                SET status = ?, stage = ?, progress = 100,
+                    error_code = NULL, error_message = NULL,
+                    finished_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    JobStatus.READY.value,
+                    "Source video inspected and ready for clip extraction",
+                    now,
+                    now,
+                    job_id,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE projects
+                SET status = ?, media_metadata_json = ?,
+                    poster_ready = ?, source_ready = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    ProjectStatus.READY.value,
+                    metadata_json,
+                    1 if poster_ready else 0,
+                    1 if source_ready else 0,
+                    now,
+                    project_id,
+                ),
+            )
+            conn.commit()
+
+    def update_project_title_if_untitled(self, project_id: str, title: str) -> None:
+        """Replace placeholder 'Untitled highlights' title with actual video title."""
+        cleaned = " ".join(title.split()).strip()[:160]
+        if not cleaned:
+            return
+        now = _utc_now_iso()
+        with self._lock, self._connection() as conn:
+            conn.execute(
+                """
+                UPDATE projects
+                SET title = ?, updated_at = ?
+                WHERE id = ? AND title = 'Untitled highlights'
+                """,
+                (cleaned, now, project_id),
+            )
+
+    def requeue_job_for_retry(
+        self,
+        job_id: str,
+        project_id: str,
+        *,
+        error_code: str,
+        error_message: str,
+    ) -> bool:
+        """Re-queue a job after a transient failure if attempts remain."""
+        now = _utc_now_iso()
+        with self._lock, self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute(
+                "SELECT attempts, max_attempts FROM ingestion_jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+            if row is None or int(row["attempts"]) >= int(row["max_attempts"]):
+                conn.rollback()
+                return False
+
+            conn.execute(
+                """
+                UPDATE ingestion_jobs
+                SET status = ?, stage = ?, progress = 0,
+                    error_code = ?, error_message = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    JobStatus.QUEUED.value,
+                    "Retrying after transient download error",
+                    error_code,
+                    error_message,
+                    now,
+                    job_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE projects SET status = ?, updated_at = ? WHERE id = ?",
+                (ProjectStatus.PENDING.value, now, project_id),
+            )
+            conn.commit()
+            return True
+
+    def mark_job_failed(
+        self,
+        job_id: str,
+        project_id: str,
+        *,
+        error_code: str,
+        error_message: str,
+    ) -> None:
+        """Mark an ingestion job and project failed with structured error info."""
+        now = _utc_now_iso()
+        with self._lock, self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                UPDATE ingestion_jobs
+                SET status = ?, stage = ?, error_code = ?, error_message = ?,
+                    finished_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    JobStatus.FAILED.value,
+                    "Ingestion failed",
+                    error_code,
+                    error_message,
+                    now,
+                    now,
+                    job_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE projects SET status = ?, updated_at = ? WHERE id = ?",
+                (ProjectStatus.FAILED.value, now, project_id),
+            )
+            conn.commit()
+
+    def recover_interrupted_jobs(self, storage: LocalMediaStorage) -> dict[str, int]:
+        """Recover in-flight jobs left behind by an unexpected server shutdown."""
+        in_flight = (
+            JobStatus.VALIDATING.value,
+            JobStatus.DOWNLOADING.value,
+            JobStatus.PROBING.value,
+            JobStatus.PREPARING.value,
+        )
+        now = _utc_now_iso()
+        requeued = 0
+        failed = 0
+
+        with self._lock, self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            rows = conn.execute(
+                """
+                SELECT * FROM ingestion_jobs
+                WHERE status IN (?, ?, ?, ?)
+                """,
+                in_flight,
+            ).fetchall()
+
+            for row in rows:
+                storage.cleanup_temp_files(row["project_id"])
+                if int(row["attempts"]) < int(row["max_attempts"]):
+                    conn.execute(
+                        """
+                        UPDATE ingestion_jobs
+                        SET status = ?, stage = ?, progress = 0,
+                            error_code = NULL, error_message = NULL, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            JobStatus.QUEUED.value,
+                            "Recovered after restart; re-queued",
+                            now,
+                            row["id"],
+                        ),
+                    )
+                    conn.execute(
+                        "UPDATE projects SET status = ?, updated_at = ? WHERE id = ?",
+                        (ProjectStatus.PENDING.value, now, row["project_id"]),
+                    )
+                    requeued += 1
+                else:
+                    conn.execute(
+                        """
+                        UPDATE ingestion_jobs
+                        SET status = ?, stage = ?, error_code = ?, error_message = ?,
+                            finished_at = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            JobStatus.FAILED.value,
+                            "Ingestion interrupted",
+                            "interrupted_by_restart",
+                            "Processing was interrupted repeatedly by server restarts. Please resubmit.",
+                            now,
+                            now,
+                            row["id"],
+                        ),
+                    )
+                    conn.execute(
+                        "UPDATE projects SET status = ?, updated_at = ? WHERE id = ?",
+                        (ProjectStatus.FAILED.value, now, row["project_id"]),
+                    )
+                    failed += 1
+            conn.commit()
+
+        return {"requeued": requeued, "failed": failed}
+
+    def _row_to_job(self, row: sqlite3.Row) -> IngestionJobRecord:
+        return IngestionJobRecord(
+            id=row["id"],
+            project_id=row["project_id"],
+            normalized_url=row["normalized_url"],
+            status=JobStatus(row["status"]),
+            stage=row["stage"],
+            progress=int(row["progress"]),
+            attempts=int(row["attempts"]),
+            max_attempts=int(row["max_attempts"]),
+            error_code=row["error_code"],
+            error_message=row["error_message"],
+        )
+
+    def _row_to_project(self, row: sqlite3.Row) -> ProjectResponse:
+        metadata: MediaMetadata | None = None
+        if row["media_metadata_json"]:
+            metadata = MediaMetadata.model_validate(json.loads(row["media_metadata_json"]))
+
+        project_id = row["id"]
+        poster_url = (
+            f"{self.api_v1_prefix}/projects/{project_id}/poster"
+            if row["poster_ready"]
+            else None
+        )
+        source_video_url = (
+            f"{self.api_v1_prefix}/projects/{project_id}/source"
+            if row["source_ready"]
+            else None
+        )
+
+        return ProjectResponse(
+            id=project_id,
+            title=row["title"],
+            kind=ProjectKind(row["kind"]),
+            source_url=row["source_url"],
+            rights_confirmed=bool(row["rights_confirmed"]),
+            clip_count=int(row["clip_count"]),
+            clip_duration_seconds=int(row["clip_duration_seconds"]),
+            aspect_ratio=AspectRatio(row["aspect_ratio"]),
+            content_style=ContentStyle(row["content_style"]),
+            prompt=row["prompt"],
+            status=ProjectStatus(row["status"]),
+            job_status=JobStatus(row["job_status"]) if row["job_status"] else None,
+            job_stage=row["job_stage"],
+            progress=int(row["job_progress"]) if row["job_progress"] is not None else 0,
+            error_code=row["job_error_code"],
+            error_message=row["job_error_message"],
+            media_metadata=metadata,
+            poster_url=poster_url,
+            source_video_url=source_video_url,
+            created_at=datetime.fromisoformat(row["created_at"]),
+        )

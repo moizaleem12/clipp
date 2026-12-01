@@ -11,9 +11,18 @@ export function AttachmentPreview({ file, onChoose, onRemove }: Props) {
   const [preview, setPreview] = useState<{ file: File; url: string } | null>(null);
   useEffect(() => {
     if (!file?.type.startsWith("image/")) return;
-    const url = URL.createObjectURL(file);
-    setPreview({ file, url });
-    return () => URL.revokeObjectURL(url);
+    let cancelled = false;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (!cancelled && typeof reader.result === "string") {
+        setPreview({ file, url: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
+    return () => {
+      cancelled = true;
+      reader.abort();
+    };
   }, [file]);
 
   if (!file) {

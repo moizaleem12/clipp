@@ -1,28 +1,66 @@
-from datetime import datetime, timezone
-from uuid import uuid4
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import FileResponse
 
-from fastapi import APIRouter, status
-
+from app.core.storage import SAFE_ID_PATTERN, LocalMediaStorage
+from app.db.sqlite import DuplicateJobError, SQLiteProjectStore
 from app.schemas.project import (
     ProjectCreateRequest,
     ProjectCreateResponse,
+    ProjectKind,
     ProjectListResponse,
     ProjectResponse,
-    ProjectStatus,
+)
+from app.services.ingestion_worker import IngestionWorker
+from app.services.url_validator import (
+    InvalidSourceUrlError,
+    validate_and_normalize_youtube_url,
 )
 
 router = APIRouter()
 
-# Temporary in-memory store until PostgreSQL persistence is introduced.
-IN_MEMORY_PROJECTS: list[ProjectResponse] = []
+
+def get_project_store(request: Request) -> SQLiteProjectStore:
+    """Return the application's SQLiteProjectStore instance."""
+    return request.app.state.project_store
+
+
+def get_media_storage(request: Request) -> LocalMediaStorage:
+    """Return the application's LocalMediaStorage instance."""
+    return request.app.state.media_storage
+
+
+def get_ingestion_worker(request: Request) -> IngestionWorker | None:
+    """Return the active background IngestionWorker if enabled."""
+    return getattr(request.app.state, "ingestion_worker", None)
+
+
+def _get_existing_project_or_404(
+    project_id: str,
+    store: SQLiteProjectStore,
+) -> ProjectResponse:
+    if not SAFE_ID_PATTERN.match(project_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Project not found.",
+        )
+    project = store.get_project(project_id)
+    if project is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Project not found.",
+        )
+    return project
 
 
 @router.get("", response_model=ProjectListResponse, summary="List projects")
-def list_projects() -> ProjectListResponse:
-    """Return projects stored in memory (empty by default)."""
+def list_projects(
+    store: SQLiteProjectStore = Depends(get_project_store),
+) -> ProjectListResponse:
+    """Return all projects stored in SQLite ordered newest-first."""
+    projects = store.list_projects()
     return ProjectListResponse(
-        projects=list(IN_MEMORY_PROJECTS),
-        total=len(IN_MEMORY_PROJECTS),
+        projects=projects,
+        total=len(projects),
     )
 
 
@@ -32,22 +70,104 @@ def list_projects() -> ProjectListResponse:
     status_code=status.HTTP_201_CREATED,
     summary="Create a project",
 )
-def create_project(payload: ProjectCreateRequest) -> ProjectCreateResponse:
-    """Validate project details and store a temporary in-memory project record."""
-    project = ProjectResponse(
-        id=str(uuid4()),
-        title=payload.title,
-        source_url=str(payload.source_url) if payload.source_url else None,
-        clip_count=payload.clip_count,
-        clip_duration_seconds=payload.clip_duration_seconds,
-        aspect_ratio=payload.aspect_ratio,
-        content_style=payload.content_style,
-        prompt=payload.prompt,
-        status=ProjectStatus.DRAFT,
-        created_at=datetime.now(timezone.utc),
+def create_project(
+    payload: ProjectCreateRequest,
+    store: SQLiteProjectStore = Depends(get_project_store),
+    worker: IngestionWorker | None = Depends(get_ingestion_worker),
+) -> ProjectCreateResponse:
+    """Validate and persist a project in SQLite, queuing Phase 1 ingestion for highlights."""
+    normalized_url: str | None = None
+    enqueue_ingestion = False
+
+    if payload.kind == ProjectKind.HIGHLIGHTS:
+        try:
+            normalized_url = validate_and_normalize_youtube_url(str(payload.source_url))
+        except InvalidSourceUrlError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+        enqueue_ingestion = True
+
+    try:
+        project = store.create_project(
+            payload,
+            normalized_url=normalized_url,
+            enqueue_ingestion=enqueue_ingestion,
+        )
+    except DuplicateJobError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    if enqueue_ingestion and worker is not None:
+        worker.notify()
+
+    message = (
+        "Project saved and queued for source video ingestion."
+        if enqueue_ingestion
+        else "Project saved in SQLite."
     )
-    IN_MEMORY_PROJECTS.append(project)
-    return ProjectCreateResponse(
-        project=project,
-        message="Project accepted in temporary in-memory store. AI processing is not enabled yet.",
+    return ProjectCreateResponse(project=project, message=message)
+
+
+@router.get("/{project_id}", response_model=ProjectResponse, summary="Get a project")
+def get_project(
+    project_id: str,
+    store: SQLiteProjectStore = Depends(get_project_store),
+) -> ProjectResponse:
+    """Return a single project and its current job metadata by ID."""
+    return _get_existing_project_or_404(project_id, store)
+
+
+@router.get("/{project_id}/poster", summary="Get extracted project poster frame")
+def get_project_poster(
+    project_id: str,
+    store: SQLiteProjectStore = Depends(get_project_store),
+    storage: LocalMediaStorage = Depends(get_media_storage),
+) -> FileResponse:
+    """Serve the extracted real video frame thumbnail when ready."""
+    project = _get_existing_project_or_404(project_id, store)
+    if project.poster_url is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Project poster thumbnail is not available yet.",
+        )
+    poster = storage.poster_path(project_id)
+    if not poster.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Poster thumbnail file was not found on disk.",
+        )
+    return FileResponse(
+        path=poster,
+        media_type="image/jpeg",
+        filename=f"{project_id}-poster.jpg",
+    )
+
+
+@router.get("/{project_id}/source", summary="Stream or download original source video")
+def get_project_source(
+    project_id: str,
+    store: SQLiteProjectStore = Depends(get_project_store),
+    storage: LocalMediaStorage = Depends(get_media_storage),
+) -> FileResponse:
+    """Serve the downloaded source MP4 with HTTP Range support when ready."""
+    project = _get_existing_project_or_404(project_id, store)
+    if project.source_video_url is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Project source video is not available yet.",
+        )
+    source = storage.source_path(project_id)
+    if not source.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Source video file was not found on disk.",
+        )
+    return FileResponse(
+        path=source,
+        media_type="video/mp4",
+        filename=f"{project_id}-source.mp4",
     )

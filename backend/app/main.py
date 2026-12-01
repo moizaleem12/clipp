@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI, Request, status
@@ -9,7 +10,10 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.router import api_router
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
+from app.core.storage import LocalMediaStorage
+from app.db.sqlite import SQLiteProjectStore
+from app.services.ingestion_worker import IngestionWorker
 
 logger = logging.getLogger(__name__)
 
@@ -73,22 +77,56 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
 
-def create_app() -> FastAPI:
+def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application instance."""
-    settings = get_settings()
+    resolved_settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app_instance: FastAPI):
+        storage = LocalMediaStorage(resolved_settings.resolved_storage_dir)
+        storage.ensure_initialized()
+
+        store = SQLiteProjectStore(
+            resolved_settings.resolved_database_path,
+            api_v1_prefix=resolved_settings.api_v1_prefix,
+        )
+        store.init_schema()
+        recovery = store.recover_interrupted_jobs(storage)
+        logger.info(
+            "SQLiteProjectStore ready (%s); recovery=%s",
+            resolved_settings.resolved_database_path,
+            recovery,
+        )
+
+        app_instance.state.settings = resolved_settings
+        app_instance.state.media_storage = storage
+        app_instance.state.project_store = store
+
+        worker: IngestionWorker | None = None
+        if resolved_settings.enable_ingestion_worker:
+            worker = IngestionWorker(resolved_settings, storage, store)
+            worker.start()
+        app_instance.state.ingestion_worker = worker
+
+        try:
+            yield
+        finally:
+            if worker is not None:
+                await worker.stop()
 
     app = FastAPI(
-        title=settings.app_name,
-        version=settings.app_version,
-        debug=settings.debug,
+        title=resolved_settings.app_name,
+        version=resolved_settings.app_version,
+        debug=resolved_settings.debug,
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
+        lifespan=lifespan,
     )
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins,
+        allow_origins=resolved_settings.cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -100,15 +138,15 @@ def create_app() -> FastAPI:
     def read_root() -> RootResponse:
         """Return basic Cliploom API information and useful URLs."""
         return RootResponse(
-            name=settings.app_name,
-            version=settings.app_version,
-            environment=settings.environment,
+            name=resolved_settings.app_name,
+            version=resolved_settings.app_version,
+            environment=resolved_settings.environment,
             status="ok",
             docs_url="/docs",
-            health_url=f"{settings.api_v1_prefix}/health",
+            health_url=f"{resolved_settings.api_v1_prefix}/health",
         )
 
-    app.include_router(api_router, prefix=settings.api_v1_prefix)
+    app.include_router(api_router, prefix=resolved_settings.api_v1_prefix)
     return app
 
 
