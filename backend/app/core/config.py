@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     database_path: str = "storage/cliploom.db"
     ffmpeg_path: str = "ffmpeg"
     ffprobe_path: str = "ffprobe"
-    max_video_duration_seconds: int = 1800  # 30 minutes initially
+    max_video_duration_seconds: int = 3600  # 60 minutes
     max_video_filesize_mb: int = 1024
     min_free_disk_mb: int = 512
     max_concurrent_jobs: int = 1

@@ -56,7 +56,7 @@ class IngestionPipelineTests(unittest.TestCase):
             storage_dir=str(root / "storage"),
             database_path=str(root / "storage" / "ingestion_test.db"),
             enable_ingestion_worker=False,
-            max_video_duration_seconds=1800,
+            max_video_duration_seconds=3600,
             max_video_filesize_mb=1024,
             ytdlp_max_height=720,
             max_concurrent_jobs=1,
@@ -145,7 +145,32 @@ class IngestionPipelineTests(unittest.TestCase):
             self.assertEqual(range_res.headers["accept-ranges"], "bytes")
             self.assertEqual(len(range_res.content), 1024)
 
-    def test_worker_rejects_over_30_min_duration_and_live_streams(self) -> None:
+    def test_duration_validation_accepts_up_to_60_minutes_and_rejects_over(self) -> None:
+        ingestor = YouTubeIngestor(self.settings, self.storage)
+
+        for duration in (2400, 3600):
+            with patch("app.services.youtube_ingestor.subprocess.run") as mock_run:
+                mock_run.return_value.returncode = 0
+                mock_run.return_value.stdout = (
+                    f'{{"title": "Valid {duration}s Video", "duration": {duration}, "is_live": false}}'
+                )
+                mock_run.return_value.stderr = ""
+                info = ingestor.fetch_video_info("https://www.youtube.com/watch?v=jNQXAC9IVRw")
+                self.assertEqual(info["duration"], duration)
+
+        with patch("app.services.youtube_ingestor.subprocess.run") as mock_run:
+            mock_run.return_value.returncode = 0
+            mock_run.return_value.stdout = (
+                '{"title": "61 Min Video", "duration": 3601, "is_live": false}'
+            )
+            mock_run.return_value.stderr = ""
+            with self.assertRaises(IngestionError) as ctx:
+                ingestor.fetch_video_info("https://www.youtube.com/watch?v=jNQXAC9IVRw")
+
+        self.assertEqual(ctx.exception.error_code, "duration_limit_exceeded")
+        self.assertIn("60-minute", str(ctx.exception))
+
+    def test_worker_rejects_over_60_min_duration_and_live_streams(self) -> None:
         ingestor = YouTubeIngestor(self.settings, self.storage)
         worker = IngestionWorker(self.settings, self.storage, self.store, ingestor=ingestor)
 
@@ -173,6 +198,7 @@ class IngestionPipelineTests(unittest.TestCase):
         self.assertEqual(failed.status.value, "failed")
         self.assertEqual(failed.job_status, JobStatus.FAILED)
         self.assertEqual(failed.error_code, "duration_limit_exceeded")
+        self.assertIn("60-minute", failed.error_message or "")
 
     def test_worker_retries_transient_error_then_fails_after_max_attempts(self) -> None:
         ingestor = YouTubeIngestor(self.settings, self.storage)
