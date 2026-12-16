@@ -184,3 +184,41 @@ class ProjectListResponse(BaseModel):
 
     projects: list[ProjectResponse]
     total: int
+
+
+class TranscriptStatus(str, Enum):
+    """Persistent local speech-to-text transcription job states."""
+
+    QUEUED = "queued"
+    EXTRACTING_AUDIO = "extracting_audio"
+    TRANSCRIBING = "transcribing"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class TranscriptSegment(BaseModel):
+    """Single timestamped speech segment produced by faster-whisper."""
+
+    id: int
+    start: float
+    end: float
+    text: str
+
+
+class TranscriptResponse(BaseModel):
+    """Serialized transcript and job status for a project's source video."""
+
+    project_id: str
+    status: TranscriptStatus
+    stage: str
+    progress: int = 0
+    language: str | None = None
+    language_probability: float | None = None
+    duration_seconds: float | None = None
+    model_name: str
+    text: str | None = None
+    segments: list[TranscriptSegment] = Field(default_factory=list)
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: datetime
+    updated_at: datetime

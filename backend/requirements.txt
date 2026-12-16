@@ -5,3 +5,4 @@ pydantic-settings==2.16.3
 python-dotenv==1.2.4
 uvicorn==0.54.0
 yt-dlp==2026.11.23
+faster-whisper==1.2.1

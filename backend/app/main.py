@@ -15,6 +15,7 @@ from app.core.storage import LocalMediaStorage
 from app.db.sqlite import SQLiteProjectStore
 from app.services.ingestion_worker import IngestionWorker
 from app.services.project_events import ProjectEventBroker
+from app.services.transcription_worker import TranscriptionWorker
 
 logger = logging.getLogger(__name__)
 
@@ -95,10 +96,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         store.init_schema()
         recovery = store.recover_interrupted_jobs(storage)
+        transcript_recovery = store.recover_interrupted_transcripts(storage)
         logger.info(
-            "SQLiteProjectStore ready (%s); recovery=%s",
+            "SQLiteProjectStore ready (%s); recovery=%s; transcript_recovery=%s",
             resolved_settings.resolved_database_path,
             recovery,
+            transcript_recovery,
         )
 
         app_instance.state.settings = resolved_settings
@@ -112,9 +115,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             worker.start()
         app_instance.state.ingestion_worker = worker
 
+        transcription_worker: TranscriptionWorker | None = None
+        if resolved_settings.enable_transcription_worker:
+            transcription_worker = TranscriptionWorker(resolved_settings, storage, store)
+            transcription_worker.start()
+        app_instance.state.transcription_worker = transcription_worker
+
         try:
             yield
         finally:
+            if transcription_worker is not None:
+                await transcription_worker.stop()
             if worker is not None:
                 await worker.stop()
 

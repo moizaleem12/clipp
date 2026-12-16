@@ -19,6 +19,9 @@ from app.schemas.project import (
     ProjectKind,
     ProjectResponse,
     ProjectStatus,
+    TranscriptResponse,
+    TranscriptSegment,
+    TranscriptStatus,
 )
 
 if TYPE_CHECKING:
@@ -145,6 +148,24 @@ class SQLiteProjectStore:
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_ingestion_url
                 ON ingestion_jobs(normalized_url)
                 WHERE status IN ('queued', 'validating', 'downloading', 'probing', 'preparing');
+
+                CREATE TABLE IF NOT EXISTS transcripts (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+                    status TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    progress INTEGER NOT NULL DEFAULT 0,
+                    language TEXT,
+                    language_probability REAL,
+                    duration_seconds REAL,
+                    model_name TEXT NOT NULL,
+                    text TEXT,
+                    segments_json TEXT,
+                    error_code TEXT,
+                    error_message TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -611,4 +632,280 @@ class SQLiteProjectStore:
             poster_url=poster_url,
             source_video_url=source_video_url,
             created_at=datetime.fromisoformat(row["created_at"]),
+        )
+
+    def enqueue_transcription(
+        self,
+        project_id: str,
+        model_name: str,
+    ) -> tuple[TranscriptResponse, bool]:
+        """Atomically queue a transcription job unless one is already active.
+
+        Returns (transcript, newly_enqueued).
+        """
+        now = _utc_now_iso()
+        active_statuses = (
+            TranscriptStatus.QUEUED.value,
+            TranscriptStatus.EXTRACTING_AUDIO.value,
+            TranscriptStatus.TRANSCRIBING.value,
+        )
+        with self._lock, self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            existing = conn.execute(
+                "SELECT * FROM transcripts WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+            if existing is not None and existing["status"] in active_statuses:
+                conn.rollback()
+                return self._row_to_transcript(existing), False
+
+            if existing is None:
+                conn.execute(
+                    """
+                    INSERT INTO transcripts (
+                        id, project_id, status, stage, progress, model_name,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+                    """,
+                    (
+                        str(uuid4()),
+                        project_id,
+                        TranscriptStatus.QUEUED.value,
+                        "Queued for local transcription",
+                        model_name,
+                        now,
+                        now,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE transcripts
+                    SET status = ?, stage = ?, progress = 0,
+                        language = NULL, language_probability = NULL, duration_seconds = NULL,
+                        model_name = ?, text = NULL, segments_json = NULL,
+                        error_code = NULL, error_message = NULL, updated_at = ?
+                    WHERE project_id = ?
+                    """,
+                    (
+                        TranscriptStatus.QUEUED.value,
+                        "Queued for local transcription",
+                        model_name,
+                        now,
+                        project_id,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM transcripts WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+        assert row is not None
+        return self._row_to_transcript(row), True
+
+    def get_transcript(self, project_id: str) -> TranscriptResponse | None:
+        """Return the stored transcript record for a project, if any."""
+        with self._lock, self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM transcripts WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return self._row_to_transcript(row)
+
+    def claim_next_queued_transcript(self) -> TranscriptResponse | None:
+        """Atomically claim the oldest queued transcription job."""
+        now = _utc_now_iso()
+        with self._lock, self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute(
+                """
+                SELECT * FROM transcripts
+                WHERE status = ?
+                ORDER BY updated_at ASC
+                LIMIT 1
+                """,
+                (TranscriptStatus.QUEUED.value,),
+            ).fetchone()
+            if row is None:
+                conn.rollback()
+                return None
+
+            updated = conn.execute(
+                """
+                UPDATE transcripts
+                SET status = ?, stage = ?, progress = 5, updated_at = ?
+                WHERE id = ? AND status = ?
+                """,
+                (
+                    TranscriptStatus.EXTRACTING_AUDIO.value,
+                    "Preparing audio for transcription",
+                    now,
+                    row["id"],
+                    TranscriptStatus.QUEUED.value,
+                ),
+            )
+            if updated.rowcount != 1:
+                conn.rollback()
+                return None
+            conn.commit()
+
+            claimed = conn.execute(
+                "SELECT * FROM transcripts WHERE id = ?",
+                (row["id"],),
+            ).fetchone()
+        assert claimed is not None
+        return self._row_to_transcript(claimed)
+
+    def update_transcript_progress(
+        self,
+        project_id: str,
+        *,
+        status: TranscriptStatus,
+        stage: str,
+        progress: int,
+    ) -> None:
+        """Update transcription status, stage, and bounded progress percentage."""
+        clamped = max(0, min(100, int(progress)))
+        now = _utc_now_iso()
+        with self._lock, self._connection() as conn:
+            conn.execute(
+                """
+                UPDATE transcripts
+                SET status = ?, stage = ?, progress = ?, updated_at = ?
+                WHERE project_id = ?
+                """,
+                (status.value, stage, clamped, now, project_id),
+            )
+            conn.commit()
+
+    def mark_transcript_ready(
+        self,
+        project_id: str,
+        *,
+        language: str | None,
+        language_probability: float | None,
+        duration_seconds: float | None,
+        text: str,
+        segments: list[TranscriptSegment],
+    ) -> None:
+        """Persist completed faster-whisper transcript and segments."""
+        now = _utc_now_iso()
+        segments_json = json.dumps([seg.model_dump() for seg in segments])
+        with self._lock, self._connection() as conn:
+            conn.execute(
+                """
+                UPDATE transcripts
+                SET status = ?, stage = ?, progress = 100,
+                    language = ?, language_probability = ?, duration_seconds = ?,
+                    text = ?, segments_json = ?,
+                    error_code = NULL, error_message = NULL, updated_at = ?
+                WHERE project_id = ?
+                """,
+                (
+                    TranscriptStatus.READY.value,
+                    "Transcription complete",
+                    language,
+                    language_probability,
+                    duration_seconds,
+                    text,
+                    segments_json,
+                    now,
+                    project_id,
+                ),
+            )
+            conn.commit()
+
+    def mark_transcript_failed(
+        self,
+        project_id: str,
+        *,
+        error_code: str,
+        error_message: str,
+    ) -> None:
+        """Persist transcription failure details cleanly."""
+        now = _utc_now_iso()
+        with self._lock, self._connection() as conn:
+            conn.execute(
+                """
+                UPDATE transcripts
+                SET status = ?, stage = ?, error_code = ?, error_message = ?, updated_at = ?
+                WHERE project_id = ?
+                """,
+                (
+                    TranscriptStatus.FAILED.value,
+                    "Transcription failed",
+                    error_code,
+                    error_message,
+                    now,
+                    project_id,
+                ),
+            )
+            conn.commit()
+
+    def recover_interrupted_transcripts(
+        self,
+        storage: LocalMediaStorage | None = None,
+    ) -> int:
+        """Re-queue any transcription jobs interrupted by a server restart."""
+        now = _utc_now_iso()
+        with self._lock, self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            rows = conn.execute(
+                """
+                SELECT project_id FROM transcripts
+                WHERE status IN (?, ?)
+                """,
+                (
+                    TranscriptStatus.EXTRACTING_AUDIO.value,
+                    TranscriptStatus.TRANSCRIBING.value,
+                ),
+            ).fetchall()
+            if not rows:
+                conn.rollback()
+                return 0
+
+            res = conn.execute(
+                """
+                UPDATE transcripts
+                SET status = ?, stage = ?, progress = 0, updated_at = ?
+                WHERE status IN (?, ?)
+                """,
+                (
+                    TranscriptStatus.QUEUED.value,
+                    "Re-queued after server restart",
+                    now,
+                    TranscriptStatus.EXTRACTING_AUDIO.value,
+                    TranscriptStatus.TRANSCRIBING.value,
+                ),
+            )
+            conn.commit()
+
+        if storage is not None:
+            for row in rows:
+                storage.audio_path(row["project_id"]).unlink(missing_ok=True)
+        return int(res.rowcount)
+
+    def _row_to_transcript(self, row: sqlite3.Row) -> TranscriptResponse:
+        segments: list[TranscriptSegment] = []
+        if row["segments_json"]:
+            raw_segments = json.loads(row["segments_json"])
+            segments = [TranscriptSegment.model_validate(item) for item in raw_segments]
+
+        return TranscriptResponse(
+            project_id=row["project_id"],
+            status=TranscriptStatus(row["status"]),
+            stage=row["stage"],
+            progress=int(row["progress"]),
+            language=row["language"],
+            language_probability=row["language_probability"],
+            duration_seconds=row["duration_seconds"],
+            model_name=row["model_name"],
+            text=row["text"],
+            segments=segments,
+            error_code=row["error_code"],
+            error_message=row["error_message"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
         )

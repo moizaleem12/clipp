@@ -3,6 +3,7 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse, StreamingResponse
 
+from app.core.config import Settings, get_settings
 from app.core.storage import SAFE_ID_PATTERN, LocalMediaStorage
 from app.db.sqlite import DuplicateJobError, SQLiteProjectStore
 from app.schemas.project import (
@@ -11,6 +12,8 @@ from app.schemas.project import (
     ProjectKind,
     ProjectListResponse,
     ProjectResponse,
+    ProjectStatus,
+    TranscriptResponse,
 )
 from app.services.ingestion_worker import IngestionWorker
 from app.services.project_events import (
@@ -19,6 +22,7 @@ from app.services.project_events import (
     is_terminal_project,
     project_state_signature,
 )
+from app.services.transcription_worker import TranscriptionWorker
 from app.services.url_validator import (
     InvalidSourceUrlError,
     validate_and_normalize_youtube_url,
@@ -45,6 +49,16 @@ def get_ingestion_worker(request: Request) -> IngestionWorker | None:
 def get_project_events(request: Request) -> ProjectEventBroker:
     """Return the application's ProjectEventBroker instance."""
     return request.app.state.project_events
+
+
+def get_transcription_worker(request: Request) -> TranscriptionWorker | None:
+    """Return the active background TranscriptionWorker if enabled."""
+    return getattr(request.app.state, "transcription_worker", None)
+
+
+def get_app_settings(request: Request) -> Settings:
+    """Return the application's Settings instance."""
+    return getattr(request.app.state, "settings", None) or get_settings()
 
 
 def _get_existing_project_or_404(
@@ -236,3 +250,59 @@ def get_project_source(
         media_type="video/mp4",
         filename=f"{project_id}-source.mp4",
     )
+
+
+@router.post(
+    "/{project_id}/transcribe",
+    response_model=TranscriptResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Queue local speech-to-text transcription for a ready source video",
+)
+def start_project_transcription(
+    project_id: str,
+    store: SQLiteProjectStore = Depends(get_project_store),
+    storage: LocalMediaStorage = Depends(get_media_storage),
+    worker: TranscriptionWorker | None = Depends(get_transcription_worker),
+    settings: Settings = Depends(get_app_settings),
+) -> TranscriptResponse:
+    """Enqueue background faster-whisper transcription for a prepared project video."""
+    project = _get_existing_project_or_404(project_id, store)
+    if project.status != ProjectStatus.READY or project.source_video_url is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Project source video is not ready for transcription yet.",
+        )
+    source = storage.source_path(project_id)
+    if not source.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Source video file was not found on disk.",
+        )
+
+    transcript, newly_enqueued = store.enqueue_transcription(
+        project_id,
+        settings.whisper_model_size,
+    )
+    if newly_enqueued and worker is not None:
+        worker.notify()
+    return transcript
+
+
+@router.get(
+    "/{project_id}/transcript",
+    response_model=TranscriptResponse,
+    summary="Get local speech-to-text transcript for a project",
+)
+def get_project_transcript(
+    project_id: str,
+    store: SQLiteProjectStore = Depends(get_project_store),
+) -> TranscriptResponse:
+    """Return the stored transcript status and timestamped segments for a project."""
+    _get_existing_project_or_404(project_id, store)
+    transcript = store.get_transcript(project_id)
+    if transcript is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transcript has not been generated for this project yet.",
+        )
+    return transcript

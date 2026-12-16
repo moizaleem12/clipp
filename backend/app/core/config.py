@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     ytdlp_max_height: int = 720
     job_poll_interval_seconds: float = 0.5
     enable_ingestion_worker: bool = True
+    enable_transcription_worker: bool = True
+    whisper_model_size: str = "base"
+    whisper_device: str = "cpu"
+    whisper_compute_type: str = "int8"
+    whisper_local_files_only: bool = False
 
     model_config = SettingsConfigDict(
         env_file=".env",

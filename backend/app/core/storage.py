@@ -34,6 +34,10 @@ class LocalMediaStorage:
         """Return the canonical extracted frame thumbnail path for a project."""
         return self.project_dir(project_id) / "poster.jpg"
 
+    def audio_path(self, project_id: str) -> Path:
+        """Return the temporary 16kHz mono WAV path used for transcription."""
+        return self.project_dir(project_id) / "audio.wav"
+
     def cleanup_temp_files(self, project_id: str) -> None:
         """Remove partial downloads or temporary files before retry/recovery."""
         directory = self.projects_dir / project_id
