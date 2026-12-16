@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from app.core.storage import LocalMediaStorage
@@ -19,6 +20,9 @@ from app.schemas.project import (
     ProjectResponse,
     ProjectStatus,
 )
+
+if TYPE_CHECKING:
+    from app.services.project_events import ProjectEventBroker
 
 
 class DuplicateJobError(Exception):
@@ -56,10 +60,24 @@ class SQLiteProjectStore:
         JobStatus.PREPARING.value,
     )
 
-    def __init__(self, db_path: Path, api_v1_prefix: str = "/api/v1") -> None:
+    def __init__(
+        self,
+        db_path: Path,
+        api_v1_prefix: str = "/api/v1",
+        event_broker: "ProjectEventBroker | None" = None,
+    ) -> None:
         self.db_path = db_path.resolve()
         self.api_v1_prefix = api_v1_prefix.rstrip("/")
         self._lock = threading.Lock()
+        self._event_broker = event_broker
+
+    def _notify_project_updated(self, project_id: str) -> None:
+        """Publish the latest project snapshot to active SSE subscribers, if configured."""
+        if self._event_broker is None:
+            return
+        project = self.get_project(project_id)
+        if project is not None:
+            self._event_broker.publish(project)
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -207,6 +225,8 @@ class SQLiteProjectStore:
 
         project = self.get_project(project_id)
         assert project is not None
+        if self._event_broker is not None:
+            self._event_broker.publish(project)
         return project
 
     def list_projects(self) -> list[ProjectResponse]:
@@ -292,6 +312,7 @@ class SQLiteProjectStore:
             ).fetchone()
 
         assert claimed is not None
+        self._notify_project_updated(claimed["project_id"])
         return self._row_to_job(claimed)
 
     def update_job_progress(
@@ -314,7 +335,13 @@ class SQLiteProjectStore:
                 """,
                 (status.value, stage, clamped, now, job_id),
             )
+            row = conn.execute(
+                "SELECT project_id FROM ingestion_jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
             conn.commit()
+        if row is not None:
+            self._notify_project_updated(row["project_id"])
 
     def mark_job_ready(
         self,
@@ -363,6 +390,7 @@ class SQLiteProjectStore:
                 ),
             )
             conn.commit()
+        self._notify_project_updated(project_id)
 
     def update_project_title_if_untitled(self, project_id: str, title: str) -> None:
         """Replace placeholder 'Untitled highlights' title with actual video title."""
@@ -421,7 +449,8 @@ class SQLiteProjectStore:
                 (ProjectStatus.PENDING.value, now, project_id),
             )
             conn.commit()
-            return True
+        self._notify_project_updated(project_id)
+        return True
 
     def mark_job_failed(
         self,
@@ -457,6 +486,7 @@ class SQLiteProjectStore:
                 (ProjectStatus.FAILED.value, now, project_id),
             )
             conn.commit()
+        self._notify_project_updated(project_id)
 
     def recover_interrupted_jobs(self, storage: LocalMediaStorage) -> dict[str, int]:
         """Recover in-flight jobs left behind by an unexpected server shutdown."""

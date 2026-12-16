@@ -14,6 +14,7 @@ from app.core.config import Settings, get_settings
 from app.core.storage import LocalMediaStorage
 from app.db.sqlite import SQLiteProjectStore
 from app.services.ingestion_worker import IngestionWorker
+from app.services.project_events import ProjectEventBroker
 
 logger = logging.getLogger(__name__)
 
@@ -86,9 +87,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         storage = LocalMediaStorage(resolved_settings.resolved_storage_dir)
         storage.ensure_initialized()
 
+        event_broker = ProjectEventBroker()
         store = SQLiteProjectStore(
             resolved_settings.resolved_database_path,
             api_v1_prefix=resolved_settings.api_v1_prefix,
+            event_broker=event_broker,
         )
         store.init_schema()
         recovery = store.recover_interrupted_jobs(storage)
@@ -101,6 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app_instance.state.settings = resolved_settings
         app_instance.state.media_storage = storage
         app_instance.state.project_store = store
+        app_instance.state.project_events = event_broker
 
         worker: IngestionWorker | None = None
         if resolved_settings.enable_ingestion_worker:

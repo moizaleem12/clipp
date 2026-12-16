@@ -10,7 +10,7 @@ from app.core.config import Settings
 from app.core.storage import LocalMediaStorage
 from app.db.sqlite import SQLiteProjectStore
 from app.main import create_app
-from app.schemas.project import JobStatus, ProjectCreateRequest, ProjectKind
+from app.schemas.project import JobStatus, MediaMetadata, ProjectCreateRequest, ProjectKind
 from app.services.ingestion_worker import IngestionWorker
 from app.services.media_inspector import inspect_media_file
 from app.services.youtube_ingestor import (
@@ -199,6 +199,61 @@ class IngestionPipelineTests(unittest.TestCase):
         self.assertEqual(failed.job_status, JobStatus.FAILED)
         self.assertEqual(failed.error_code, "duration_limit_exceeded")
         self.assertIn("60-minute", failed.error_message or "")
+
+    def test_worker_post_download_ffprobe_duration_limits(self) -> None:
+        ingestor = YouTubeIngestor(self.settings, self.storage)
+        worker = IngestionWorker(self.settings, self.storage, self.store, ingestor=ingestor)
+
+        for idx, duration in enumerate((2400.0, 3600.0, 3601.0)):
+            url = f"https://www.youtube.com/watch?v=dQw4w9WgXc{idx}"
+            project = self.store.create_project(
+                ProjectCreateRequest(
+                    title=f"Probe {duration}s",
+                    kind=ProjectKind.HIGHLIGHTS,
+                    source_url=url,
+                    rights_confirmed=True,
+                ),
+                normalized_url=url,
+                enqueue_ingestion=True,
+            )
+            job = self.store.claim_next_queued_job()
+            assert job is not None
+            source_path = self.storage.source_path(project.id)
+
+            def fake_download(project_id: str, normalized_url: str, *, progress_callback=None, _path=source_path):
+                _path.parent.mkdir(parents=True, exist_ok=True)
+                _path.write_bytes(b"fake-mp4-bytes")
+                return _path
+
+            def fake_thumbnail(src: Path, poster_path: Path, *, duration_seconds: float | None = None):
+                poster_path.parent.mkdir(parents=True, exist_ok=True)
+                poster_path.write_bytes(b"\xff\xd8\xff\xe0")
+
+            probed = MediaMetadata(
+                duration_seconds=duration,
+                width=1280,
+                height=720,
+                filesize_bytes=14,
+            )
+
+            with (
+                patch.object(ingestor, "fetch_video_info", return_value={"title": f"Video {duration}s", "duration": int(duration)}),
+                patch.object(ingestor, "download_video", side_effect=fake_download),
+                patch("app.services.ingestion_worker.inspect_media_file", return_value=probed),
+                patch.object(ingestor, "extract_thumbnail", side_effect=fake_thumbnail),
+            ):
+                worker.process_job(job)
+
+            updated = self.store.get_project(project.id)
+            assert updated is not None
+            if duration <= 3600.0:
+                self.assertEqual(updated.job_status, JobStatus.READY)
+                self.assertTrue(source_path.exists())
+            else:
+                self.assertEqual(updated.job_status, JobStatus.FAILED)
+                self.assertEqual(updated.error_code, "duration_limit_exceeded")
+                self.assertIn("60-minute limit", updated.error_message or "")
+                self.assertFalse(source_path.exists())
 
     def test_worker_retries_transient_error_then_fails_after_max_attempts(self) -> None:
         ingestor = YouTubeIngestor(self.settings, self.storage)

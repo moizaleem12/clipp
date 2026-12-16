@@ -1,5 +1,7 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from app.core.storage import SAFE_ID_PATTERN, LocalMediaStorage
 from app.db.sqlite import DuplicateJobError, SQLiteProjectStore
@@ -11,6 +13,12 @@ from app.schemas.project import (
     ProjectResponse,
 )
 from app.services.ingestion_worker import IngestionWorker
+from app.services.project_events import (
+    ProjectEventBroker,
+    format_sse_event,
+    is_terminal_project,
+    project_state_signature,
+)
 from app.services.url_validator import (
     InvalidSourceUrlError,
     validate_and_normalize_youtube_url,
@@ -32,6 +40,11 @@ def get_media_storage(request: Request) -> LocalMediaStorage:
 def get_ingestion_worker(request: Request) -> IngestionWorker | None:
     """Return the active background IngestionWorker if enabled."""
     return getattr(request.app.state, "ingestion_worker", None)
+
+
+def get_project_events(request: Request) -> ProjectEventBroker:
+    """Return the application's ProjectEventBroker instance."""
+    return request.app.state.project_events
 
 
 def _get_existing_project_or_404(
@@ -119,6 +132,58 @@ def get_project(
 ) -> ProjectResponse:
     """Return a single project and its current job metadata by ID."""
     return _get_existing_project_or_404(project_id, store)
+
+
+@router.get("/{project_id}/events", summary="Stream real-time project progress via SSE")
+async def stream_project_events(
+    project_id: str,
+    request: Request,
+    store: SQLiteProjectStore = Depends(get_project_store),
+    broker: ProjectEventBroker = Depends(get_project_events),
+) -> StreamingResponse:
+    """Stream project status and ingestion progress updates over Server-Sent Events."""
+    initial_project = _get_existing_project_or_404(project_id, store)
+
+    async def event_stream():
+        if is_terminal_project(initial_project):
+            yield format_sse_event(initial_project)
+            return
+
+        sub = broker.subscribe(project_id)
+        try:
+            latest = store.get_project(project_id)
+            if latest is None:
+                return
+            last_sig = project_state_signature(latest)
+            yield format_sse_event(latest)
+            if is_terminal_project(latest):
+                return
+
+            while not await request.is_disconnected():
+                try:
+                    updated = await asyncio.wait_for(sub.queue.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+
+                sig = project_state_signature(updated)
+                if sig != last_sig:
+                    last_sig = sig
+                    yield format_sse_event(updated)
+                    if is_terminal_project(updated):
+                        return
+        finally:
+            broker.unsubscribe(sub)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/{project_id}/poster", summary="Get extracted project poster frame")
