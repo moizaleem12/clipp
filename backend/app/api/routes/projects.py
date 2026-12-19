@@ -19,8 +19,14 @@ from app.services.ingestion_worker import IngestionWorker
 from app.services.project_events import (
     ProjectEventBroker,
     format_sse_event,
+    format_transcript_sse_event,
+    is_active_transcript,
     is_terminal_project,
+    is_terminal_transcript,
+    project_event_id,
     project_state_signature,
+    transcript_event_id,
+    transcript_state_signature,
 )
 from app.services.transcription_worker import TranscriptionWorker
 from app.services.url_validator import (
@@ -155,12 +161,17 @@ async def stream_project_events(
     store: SQLiteProjectStore = Depends(get_project_store),
     broker: ProjectEventBroker = Depends(get_project_events),
 ) -> StreamingResponse:
-    """Stream project status and ingestion progress updates over Server-Sent Events."""
+    """Stream project status, ingestion, and transcription updates over Server-Sent Events."""
     initial_project = _get_existing_project_or_404(project_id, store)
+    last_event_id = request.headers.get("last-event-id")
 
     async def event_stream():
-        if is_terminal_project(initial_project):
-            yield format_sse_event(initial_project)
+        initial_transcript = store.get_transcript(project_id)
+        if is_terminal_project(initial_project) and not is_active_transcript(initial_transcript):
+            if last_event_id != project_event_id(initial_project):
+                yield format_sse_event(initial_project)
+            if initial_transcript is not None and last_event_id != transcript_event_id(initial_transcript):
+                yield format_transcript_sse_event(initial_transcript)
             return
 
         sub = broker.subscribe(project_id)
@@ -168,9 +179,22 @@ async def stream_project_events(
             latest = store.get_project(project_id)
             if latest is None:
                 return
-            last_sig = project_state_signature(latest)
-            yield format_sse_event(latest)
-            if is_terminal_project(latest):
+            latest_transcript = store.get_transcript(project_id)
+
+            last_project_sig = project_state_signature(latest)
+            last_transcript_sig = (
+                transcript_state_signature(latest_transcript)
+                if latest_transcript is not None
+                else None
+            )
+
+            if last_event_id != project_event_id(latest):
+                yield format_sse_event(latest)
+            if latest_transcript is not None and last_event_id != transcript_event_id(latest_transcript):
+                yield format_transcript_sse_event(latest_transcript)
+
+            project_terminal = is_terminal_project(latest)
+            if project_terminal and not is_active_transcript(latest_transcript):
                 return
 
             while not await request.is_disconnected():
@@ -180,12 +204,21 @@ async def stream_project_events(
                     yield ": keepalive\n\n"
                     continue
 
-                sig = project_state_signature(updated)
-                if sig != last_sig:
-                    last_sig = sig
-                    yield format_sse_event(updated)
-                    if is_terminal_project(updated):
-                        return
+                if isinstance(updated, TranscriptResponse):
+                    t_sig = transcript_state_signature(updated)
+                    if t_sig != last_transcript_sig:
+                        last_transcript_sig = t_sig
+                        yield format_transcript_sse_event(updated)
+                        if is_terminal_transcript(updated) and project_terminal:
+                            return
+                else:
+                    p_sig = project_state_signature(updated)
+                    if p_sig != last_project_sig:
+                        last_project_sig = p_sig
+                        project_terminal = is_terminal_project(updated)
+                        yield format_sse_event(updated)
+                        if project_terminal and not is_active_transcript(store.get_transcript(project_id)):
+                            return
         finally:
             broker.unsubscribe(sub)
 

@@ -82,6 +82,14 @@ class SQLiteProjectStore:
         if project is not None:
             self._event_broker.publish(project)
 
+    def _notify_transcript_updated(self, project_id: str) -> None:
+        """Publish the latest transcript snapshot to active SSE subscribers, if configured."""
+        if self._event_broker is None:
+            return
+        transcript = self.get_transcript(project_id)
+        if transcript is not None:
+            self._event_broker.publish_transcript(transcript)
+
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(
@@ -701,7 +709,10 @@ class SQLiteProjectStore:
                 (project_id,),
             ).fetchone()
         assert row is not None
-        return self._row_to_transcript(row), True
+        transcript = self._row_to_transcript(row)
+        if self._event_broker is not None:
+            self._event_broker.publish_transcript(transcript)
+        return transcript, True
 
     def get_transcript(self, project_id: str) -> TranscriptResponse | None:
         """Return the stored transcript record for a project, if any."""
@@ -756,7 +767,10 @@ class SQLiteProjectStore:
                 (row["id"],),
             ).fetchone()
         assert claimed is not None
-        return self._row_to_transcript(claimed)
+        transcript = self._row_to_transcript(claimed)
+        if self._event_broker is not None:
+            self._event_broker.publish_transcript(transcript)
+        return transcript
 
     def update_transcript_progress(
         self,
@@ -779,6 +793,7 @@ class SQLiteProjectStore:
                 (status.value, stage, clamped, now, project_id),
             )
             conn.commit()
+        self._notify_transcript_updated(project_id)
 
     def mark_transcript_ready(
         self,
@@ -816,6 +831,7 @@ class SQLiteProjectStore:
                 ),
             )
             conn.commit()
+        self._notify_transcript_updated(project_id)
 
     def mark_transcript_failed(
         self,
@@ -843,6 +859,7 @@ class SQLiteProjectStore:
                 ),
             )
             conn.commit()
+        self._notify_transcript_updated(project_id)
 
     def recover_interrupted_transcripts(
         self,
@@ -885,6 +902,8 @@ class SQLiteProjectStore:
         if storage is not None:
             for row in rows:
                 storage.audio_path(row["project_id"]).unlink(missing_ok=True)
+        for row in rows:
+            self._notify_transcript_updated(row["project_id"])
         return int(res.rowcount)
 
     def _row_to_transcript(self, row: sqlite3.Row) -> TranscriptResponse:

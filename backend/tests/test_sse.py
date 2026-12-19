@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import closing
 
 import json
@@ -30,7 +31,7 @@ from app.db.sqlite import SQLiteProjectStore
 
 from app.main import create_app
 
-from app.schemas.project import JobStatus, MediaMetadata
+from app.schemas.project import JobStatus, MediaMetadata, TranscriptSegment, TranscriptStatus
 
 from app.services.ingestion_worker import IngestionWorker
 
@@ -40,43 +41,52 @@ from app.services.project_events import ProjectEventBroker
 
 
 
-def _iter_sse_events(response):
-
-    """Yield parsed (event_name, payload_dict) pairs from a streaming response."""
-
+def _iter_sse_frames(response):
+    """Yield parsed (event_id, event_name, payload_dict) tuples from a streaming response."""
+    current_id: str | None = None
     current_event: str | None = None
-
     data_lines: list[str] = []
 
-
-
     for line in response.iter_lines():
-
         if line.startswith(":"):
-
             continue
-
         if line == "":
-
             if data_lines:
-
                 payload = json.loads("\n".join(data_lines))
-
-                yield (current_event or "message", payload)
-
+                yield (current_id, current_event or "message", payload)
+                current_id = None
                 current_event = None
-
                 data_lines = []
-
             continue
-
-        if line.startswith("event:"):
-
+        if line.startswith("id:"):
+            current_id = line.split(":", 1)[1].strip()
+        elif line.startswith("event:"):
             current_event = line.split(":", 1)[1].strip()
-
         elif line.startswith("data:"):
-
             data_lines.append(line.split(":", 1)[1].strip())
+
+
+def _iter_sse_events(response):
+    """Yield parsed (event_name, payload_dict) pairs from a streaming response."""
+    for _, event_name, payload in _iter_sse_frames(response):
+        yield (event_name, payload)
+
+
+def _read_sse_frames(
+    response,
+    *,
+    max_events: int | None = None,
+    on_first_event: threading.Event | None = None,
+) -> list[tuple[str | None, str, dict]]:
+    """Collect SSE frames with event IDs from a streaming response."""
+    frames: list[tuple[str | None, str, dict]] = []
+    for event_id, event_name, payload in _iter_sse_frames(response):
+        frames.append((event_id, event_name, payload))
+        if on_first_event is not None and len(frames) == 1:
+            on_first_event.set()
+        if max_events is not None and len(frames) >= max_events:
+            break
+    return frames
 
 
 
@@ -691,4 +701,317 @@ class ProjectEventsSseTests(unittest.TestCase):
         self.assertEqual(results["c2"][-1][0], "project_ready")
 
         self.assertEqual(broker.subscriber_count(project_id), 0)
+
+    def test_sse_frames_include_stable_event_ids_and_last_event_id_avoids_duplicate(self) -> None:
+        project = self._create_highlights_project("G")
+        project_id = project["id"]
+        store: SQLiteProjectStore = self.app.state.project_store
+
+        with self.client.stream("GET", f"/api/v1/projects/{project_id}/events") as resp:
+            first_frames = _read_sse_frames(resp, max_events=1)
+        self.assertEqual(len(first_frames), 1)
+        first_id, first_event, first_payload = first_frames[0]
+        self.assertIsNotNone(first_id)
+        self.assertTrue(first_id.startswith(f"project:{project_id}:"))
+        self.assertEqual(first_event, "project_update")
+        self.assertEqual(first_payload["progress"], 0)
+
+        def advance_after_delay() -> None:
+            time.sleep(0.15)
+            job = store.claim_next_queued_job()
+            assert job is not None
+            store.update_job_progress(
+                job.id,
+                status=JobStatus.DOWNLOADING,
+                stage="Downloading video (40%)",
+                progress=41,
+            )
+            store.mark_job_ready(
+                job.id,
+                project_id,
+                MediaMetadata(duration_seconds=30.0, width=1280, height=720, filesize_bytes=256),
+                poster_ready=True,
+                source_ready=True,
+            )
+
+        thread = threading.Thread(target=advance_after_delay, daemon=True)
+        thread.start()
+
+        with self.client.stream(
+            "GET",
+            f"/api/v1/projects/{project_id}/events",
+            headers={"Last-Event-ID": first_id},
+        ) as resp:
+            reconnected_frames = _read_sse_frames(resp)
+
+        thread.join(timeout=5.0)
+        self.assertGreaterEqual(len(reconnected_frames), 2)
+        self.assertNotIn(first_id, [fid for fid, _, _ in reconnected_frames])
+        self.assertIn(41, [p["progress"] for _, _, p in reconnected_frames])
+        self.assertEqual(reconnected_frames[-1][1], "project_ready")
+
+    def test_transcription_progress_and_ready_events_streamed_over_project_sse(self) -> None:
+        project = self._create_highlights_project("H")
+        project_id = project["id"]
+        store: SQLiteProjectStore = self.app.state.project_store
+
+        job = store.claim_next_queued_job()
+        assert job is not None
+        store.mark_job_ready(
+            job.id,
+            project_id,
+            MediaMetadata(duration_seconds=20.0, width=1280, height=720, filesize_bytes=512),
+            poster_ready=True,
+            source_ready=True,
+        )
+        store.enqueue_transcription(project_id, "tiny")
+
+        initial_received = threading.Event()
+
+        def simulate_transcription() -> None:
+            initial_received.wait(timeout=5.0)
+            claimed = store.claim_next_queued_transcript()
+            assert claimed is not None
+            store.update_transcript_progress(
+                project_id,
+                status=TranscriptStatus.TRANSCRIBING,
+                stage="Transcribing speech locally (tiny)",
+                progress=55,
+            )
+            store.mark_transcript_ready(
+                project_id,
+                language="en",
+                language_probability=0.99,
+                duration_seconds=20.0,
+                text="Cliploom transcription streamed.",
+                segments=[TranscriptSegment(id=0, start=0.0, end=2.0, text="Cliploom transcription streamed.")],
+            )
+
+        thread = threading.Thread(target=simulate_transcription, daemon=True)
+        thread.start()
+
+        with self.client.stream("GET", f"/api/v1/projects/{project_id}/events") as resp:
+            self.assertEqual(resp.status_code, 200)
+            frames = _read_sse_frames(resp, on_first_event=initial_received)
+
+        thread.join(timeout=5.0)
+
+        event_names = [ev for _, ev, _ in frames]
+        self.assertIn("project_ready", event_names)
+        self.assertIn("transcript_update", event_names)
+        self.assertEqual(frames[-1][1], "transcript_ready")
+        self.assertEqual(frames[-1][2]["project_id"], project_id)
+        self.assertEqual(frames[-1][2]["status"], "ready")
+        self.assertEqual(frames[-1][2]["progress"], 100)
+        self.assertEqual(frames[-1][2]["text"], "Cliploom transcription streamed.")
+
+    def test_transcription_failed_event_streamed_over_project_sse(self) -> None:
+        project = self._create_highlights_project("I")
+        project_id = project["id"]
+        store: SQLiteProjectStore = self.app.state.project_store
+
+        job = store.claim_next_queued_job()
+        assert job is not None
+        store.mark_job_ready(
+            job.id,
+            project_id,
+            MediaMetadata(duration_seconds=15.0, width=1280, height=720, filesize_bytes=256),
+            poster_ready=True,
+            source_ready=True,
+        )
+        store.enqueue_transcription(project_id, "tiny")
+
+        initial_received = threading.Event()
+
+        def fail_transcription() -> None:
+            initial_received.wait(timeout=5.0)
+            claimed = store.claim_next_queued_transcript()
+            assert claimed is not None
+            store.mark_transcript_failed(
+                project_id,
+                error_code="model_unavailable",
+                error_message="Whisper model 'tiny' is not available locally.",
+            )
+
+        thread = threading.Thread(target=fail_transcription, daemon=True)
+        thread.start()
+
+        with self.client.stream("GET", f"/api/v1/projects/{project_id}/events") as resp:
+            self.assertEqual(resp.status_code, 200)
+            frames = _read_sse_frames(resp, on_first_event=initial_received)
+
+        thread.join(timeout=5.0)
+        self.assertEqual(frames[-1][1], "transcript_failed")
+        self.assertEqual(frames[-1][2]["status"], "failed")
+        self.assertEqual(frames[-1][2]["error_code"], "model_unavailable")
+        self.assertIn("not available", frames[-1][2]["error_message"])
+
+    def test_cross_project_isolation_between_concurrent_streams(self) -> None:
+        project_a = self._create_highlights_project("J")
+        project_b = self._create_highlights_project("K")
+        id_a = project_a["id"]
+        id_b = project_b["id"]
+        store: SQLiteProjectStore = self.app.state.project_store
+
+        a_ready = threading.Event()
+        b_ready = threading.Event()
+        frames_a: list[tuple[str | None, str, dict]] = []
+        frames_b: list[tuple[str | None, str, dict]] = []
+
+        def stream_a() -> None:
+            with self.client.stream("GET", f"/api/v1/projects/{id_a}/events") as resp:
+                frames_a.extend(_read_sse_frames(resp, on_first_event=a_ready))
+
+        def stream_b() -> None:
+            with self.client.stream("GET", f"/api/v1/projects/{id_b}/events") as resp:
+                frames_b.extend(_read_sse_frames(resp, on_first_event=b_ready))
+
+        t_a = threading.Thread(target=stream_a, daemon=True)
+        t_b = threading.Thread(target=stream_b, daemon=True)
+        t_a.start()
+        t_b.start()
+
+        self.assertTrue(a_ready.wait(timeout=5.0))
+        self.assertTrue(b_ready.wait(timeout=5.0))
+
+        job_a = store.claim_next_queued_job()
+        assert job_a is not None
+        store.update_job_progress(
+            job_a.id,
+            status=JobStatus.DOWNLOADING,
+            stage="Downloading A",
+            progress=44,
+        )
+        job_b = store.claim_next_queued_job()
+        assert job_b is not None
+        store.update_job_progress(
+            job_b.id,
+            status=JobStatus.DOWNLOADING,
+            stage="Downloading B",
+            progress=77,
+        )
+        store.mark_job_ready(
+            job_a.id,
+            id_a,
+            MediaMetadata(duration_seconds=10.0, width=1280, height=720, filesize_bytes=128),
+            poster_ready=True,
+            source_ready=True,
+        )
+        store.mark_job_ready(
+            job_b.id,
+            id_b,
+            MediaMetadata(duration_seconds=12.0, width=1280, height=720, filesize_bytes=256),
+            poster_ready=True,
+            source_ready=True,
+        )
+
+        t_a.join(timeout=5.0)
+        t_b.join(timeout=5.0)
+
+        self.assertTrue(all(p["project_id"] == id_a for _, _, p in frames_a))
+        self.assertTrue(all(p["project_id"] == id_b for _, _, p in frames_b))
+        self.assertIn(44, [p["progress"] for _, _, p in frames_a])
+        self.assertNotIn(77, [p["progress"] for _, _, p in frames_a])
+        self.assertIn(77, [p["progress"] for _, _, p in frames_b])
+        self.assertNotIn(44, [p["progress"] for _, _, p in frames_b])
+
+    def test_last_event_id_recovers_missed_updates_after_disconnect(self) -> None:
+        project = self._create_highlights_project("L")
+        project_id = project["id"]
+        store: SQLiteProjectStore = self.app.state.project_store
+
+        with self.client.stream("GET", f"/api/v1/projects/{project_id}/events") as resp:
+            initial_frames = _read_sse_frames(resp, max_events=1)
+        older_id = initial_frames[0][0]
+        self.assertIsNotNone(older_id)
+
+        # Advance state while client is disconnected
+        job = store.claim_next_queued_job()
+        assert job is not None
+        store.update_job_progress(
+            job.id,
+            status=JobStatus.DOWNLOADING,
+            stage="Downloading video (66%)",
+            progress=66,
+        )
+
+        first_reconnected = threading.Event()
+
+        def finish_after_reconnect() -> None:
+            first_reconnected.wait(timeout=5.0)
+            store.mark_job_ready(
+                job.id,
+                project_id,
+                MediaMetadata(duration_seconds=25.0, width=1280, height=720, filesize_bytes=512),
+                poster_ready=True,
+                source_ready=True,
+            )
+
+        thread = threading.Thread(target=finish_after_reconnect, daemon=True)
+        thread.start()
+
+        with self.client.stream(
+            "GET",
+            f"/api/v1/projects/{project_id}/events",
+            headers={"Last-Event-ID": older_id},
+        ) as resp:
+            reconnected_frames = _read_sse_frames(resp, on_first_event=first_reconnected)
+
+        thread.join(timeout=5.0)
+        self.assertEqual(reconnected_frames[0][1], "project_update")
+        self.assertEqual(reconnected_frames[0][2]["progress"], 66)
+        self.assertEqual(reconnected_frames[0][2]["job_stage"], "Downloading video (66%)")
+        self.assertEqual(reconnected_frames[-1][1], "project_ready")
+
+    def test_keepalive_comment_emitted_on_idle_timeout(self) -> None:
+        project = self._create_highlights_project("M")
+        project_id = project["id"]
+        store: SQLiteProjectStore = self.app.state.project_store
+
+        real_wait_for = asyncio.wait_for
+        timed_out_once = False
+
+        async def wait_for_with_one_timeout(awaitable, timeout=None):
+            nonlocal timed_out_once
+            if not timed_out_once:
+                timed_out_once = True
+                close = getattr(awaitable, "close", None)
+                if callable(close):
+                    close()
+                raise asyncio.TimeoutError
+            return await real_wait_for(awaitable, timeout=timeout)
+
+        keepalive_seen = threading.Event()
+        raw_lines: list[str] = []
+
+        def finish_after_keepalive() -> None:
+            keepalive_seen.wait(timeout=5.0)
+            before = store.get_project(project_id)
+            assert before is not None
+            self.assertEqual(before.progress, 0)
+            job = store.claim_next_queued_job()
+            assert job is not None
+            store.mark_job_ready(
+                job.id,
+                project_id,
+                MediaMetadata(duration_seconds=18.0, width=1280, height=720, filesize_bytes=256),
+                poster_ready=True,
+                source_ready=True,
+            )
+
+        thread = threading.Thread(target=finish_after_keepalive, daemon=True)
+        thread.start()
+
+        with (
+            patch("app.api.routes.projects.asyncio.wait_for", side_effect=wait_for_with_one_timeout),
+            self.client.stream("GET", f"/api/v1/projects/{project_id}/events") as resp,
+        ):
+            self.assertEqual(resp.status_code, 200)
+            for line in resp.iter_lines():
+                raw_lines.append(line)
+                if line == ": keepalive":
+                    keepalive_seen.set()
+
+        thread.join(timeout=5.0)
+        self.assertIn(": keepalive", raw_lines)
 
